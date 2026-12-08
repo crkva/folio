@@ -157,9 +157,11 @@ public:
     Q_INVOKABLE void followSelection(const QString &path);
     // Omarchy's Super+Return opens a terminal in the focused window's working
     // directory, so the process works in the folder this pane shows, from
-    // now on as it moves, until another pane asks for it. Views and servers
-    // aren't local folders and leave it where it was.
+    // now on as it moves, until another pane asks for it. File choosers, views
+    // and servers don't move it, and closing the active pane returns it home
+    // so a lingering process never blocks unmounting a removable drive.
     Q_INVOKABLE void keepWorkingDirectory();
+    void releaseWorkingDirectory();
 
     // Called for org.freedesktop.FileManager1: open a folder, or open the
     // folder holding a file and select it.

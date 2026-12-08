@@ -383,13 +383,25 @@ bool Backend::go(const QString &path, bool record, Arrival arrival, const QStrin
 }
 
 void Backend::keepWorkingDirectory() {
-    s_working = this;
-    moveWorkingDirectory();
+    if (!m_choosing) {
+        s_working = this;
+        moveWorkingDirectory();
+    }
     // Pick up any foldersFirst change written by another Folio process (e.g. a file chooser).
     syncFoldersFirst(foldersFirstDefault());
 }
 
+void Backend::releaseWorkingDirectory() {
+    if (s_working != this)
+        return;
+    s_working = nullptr;
+    if (!QDir::setCurrent(m_home))
+        QDir::setCurrent(QDir::rootPath());
+}
+
 void Backend::moveWorkingDirectory() {
+    if (m_choosing)
+        return;
     const QString p = path();
     if (!FolderModel::isView(p) && !p.startsWith(gvfsRoot() + "/"))
         QDir::setCurrent(p);
@@ -900,8 +912,7 @@ Backend::~Backend() {
     // Cancel any queued details reads, archive listings, or plugin details
     // commands before they start work for a window that is going away.
     ++*m_describing;
-    if (s_working == this)
-        s_working = nullptr;
+    releaseWorkingDirectory();
     // The preview follows this window; it closes with it.
     if (previewing()) {
         m_preview.terminate();
