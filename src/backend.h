@@ -272,8 +272,11 @@ private:
     QVariantMap m_pluginItem;
     QVariantList m_pluginRows;
     std::shared_ptr<std::atomic<quint64>> m_describing = std::make_shared<std::atomic<quint64>>(0);
-    // The pane the working directory follows: the one used last.
+    // The pane the working directory follows (the one used last), and the
+    // pane that last moved it (which differs while the active pane shows a
+    // view or GVfs folder).
     static inline Backend *s_working = nullptr;
+    static inline Backend *s_workingOwner = nullptr;
     void moveWorkingDirectory();
     static void syncFoldersFirst(bool foldersFirst, Backend *skip = nullptr);
 };

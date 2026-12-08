@@ -392,9 +392,11 @@ void Backend::keepWorkingDirectory() {
 }
 
 void Backend::releaseWorkingDirectory() {
-    if (s_working != this)
+    if (s_working == this)
+        s_working = nullptr;
+    if (s_workingOwner != this)
         return;
-    s_working = nullptr;
+    s_workingOwner = nullptr;
     if (!QDir::setCurrent(m_home))
         QDir::setCurrent(QDir::rootPath());
 }
@@ -403,8 +405,8 @@ void Backend::moveWorkingDirectory() {
     if (m_choosing)
         return;
     const QString p = path();
-    if (!FolderModel::isView(p) && !p.startsWith(gvfsRoot() + "/"))
-        QDir::setCurrent(p);
+    if (!FolderModel::isView(p) && !p.startsWith(gvfsRoot() + "/") && QDir::setCurrent(p))
+        s_workingOwner = this;
 }
 
 void Backend::open(const QString &path) {
