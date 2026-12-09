@@ -80,11 +80,30 @@ FocusScope {
     // Whether a modal dialog or the shortcuts overlay covers the pane.
     readonly property bool modalOpen: asking || (!!host && (!!host.helpVisible || !!host.chooserAsking))
     readonly property bool typing: modalOpen || pathBar.editing || pathBar.searchFocused || (!!host && !!host.chooserTyping)
+    // Items whose drive lacks trash support that arrived while another dialog
+    // was open: shown as a permanent-delete confirmation once it closes.
+    property var pendingPermanentDelete: []
     // Whether one of the pane's dialogs is up, waiting on an answer.
     readonly property bool asking: (!!dialogLoader.item && dialogLoader.item.visible)
                                 || !!fileOps.clash.name
                                 || backend.mounter.asking
-    onAskingChanged: if (!asking) focusView()
+    onAskingChanged: {
+        if (asking)
+            return
+        if (pendingPermanentDelete.length > 0) {
+            const paths = pendingPermanentDelete
+            pendingPermanentDelete = []
+            Qt.callLater(() => {
+                if (pane.asking) {
+                    pane.pendingPermanentDelete = paths.concat(pane.pendingPermanentDelete)
+                    return
+                }
+                pane.confirmDelete(paths, true)
+            })
+            return
+        }
+        focusView()
+    }
     function showFileMenu(item, folder, anchor, at, openedWithShift) {
         fileMenuLoader.active = true
         fileMenuLoader.item.show(item, folder, anchor, at, openedWithShift === true)
@@ -176,7 +195,9 @@ FocusScope {
             : (paths.length === 1
                ? qsTr("%1 will be deleted permanently. This can't be undone.").arg(name)
                : qsTr("%Ln items will be deleted permanently. This can't be undone.", "", paths.length))
-        openConfirm(qsTr("Delete for good?"), body, qsTr("Delete"), () => fileOps.deleteForever(paths))
+        // Plain Delete falling back to permanent delete focuses Cancel so a
+        // reflexive Enter can't erase files unexpectedly.
+        openConfirm(qsTr("Delete for good?"), body, qsTr("Delete"), () => fileOps.deleteForever(paths), noTrash === true)
     }
     function emptyTrash() {
         const count = fileOps.trashCount()
@@ -389,7 +410,13 @@ FocusScope {
                 backend.expectSelection(name)
         }
         function onFailed(message) { backend.showMessage(message) }
-        function onTrashUnsupported(paths) { pane.confirmDelete(paths, true) }
+        function onTrashUnsupported(paths) {
+            if (pane.asking) {
+                pane.pendingPermanentDelete = pane.pendingPermanentDelete.concat(paths)
+                return
+            }
+            pane.confirmDelete(paths, true)
+        }
         function onNotice(notice) { backend.showNotice(notice) }
         // Work asked for takes the last problem's place in the banner: a
         // copy tried again isn't hidden under the one that failed. Only

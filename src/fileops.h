@@ -336,10 +336,13 @@ public:
     // Copies or moves each path into `folder`, a clash as `choices` says
     // (keeping both when it doesn't); returns the new names. With `steps`,
     // adds each change made, for undo (cleared if any replacement deleted
-    // the old item permanently on a drive with no trash).
+    // the old item permanently on a drive with no trash). Permanent
+    // replacement is only allowed when `allowPermanentReplace` is true (the
+    // user confirmed replacing on a prompt that warned the drive has no trash).
     static QStringList transfer(const QStringList &paths, const QString &folder, Mode mode, QString *error,
                                 const QHash<QString, Choice> &choices = {}, Job *job = nullptr,
-                                QList<Step> *steps = nullptr, bool *replacedPermanently = nullptr);
+                                QList<Step> *steps = nullptr, bool *replacedPermanently = nullptr,
+                                bool allowPermanentReplace = false);
 
 signals:
     void busyChanged();
@@ -431,7 +434,8 @@ protected:
 
 private:
     void startTransfer(const QStringList &paths, const QString &folder, Mode mode, bool releaseClipboard,
-                       const QHash<QString, Choice> &choices = {}, bool duplicating = false);
+                       const QHash<QString, Choice> &choices = {}, bool duplicating = false,
+                       bool allowPermanentReplace = false);
     // Remembers a change for undo, forgetting what was undone before it.
     static void remember(const Change &change);
     // Has every change remembered follow the items `job` made again under
@@ -477,7 +481,8 @@ private:
     struct Pending {
         QList<std::pair<QString, QString>> clashing;
         QHash<QString, Choice> choices;
-        std::function<void(const QHash<QString, Choice> &)> then;
+        QSet<QString> permanentReplace;
+        std::function<void(const QHash<QString, Choice> &, const QSet<QString> &)> then;
         QStringList activePaths;
         QHash<QString, bool> trashable;
     };

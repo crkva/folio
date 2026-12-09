@@ -8138,6 +8138,7 @@ private slots:
         QVERIFY(home.isValid() && source.isValid() && state.isValid());
         write(home.filePath("a.txt"), "keep-until-confirmed");
         write(home.filePath("b.txt"), "old-b");
+        write(home.filePath("c.txt"), "queued-c");
         write(source.filePath("b.txt"), "new-b");
 
         FileOps::drivesRefuseTrash = true;
@@ -8167,15 +8168,15 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowFocused(window));
         QTRY_VERIFY(window->property("settled").toBool());
-        QTRY_COMPARE(backend->folder()->rowCount(), 2);
+        QTRY_COMPARE(backend->folder()->rowCount(), 3);
 
         auto *pane = window->property("activePane").value<QQuickItem *>();
         QVERIFY(pane);
         auto *fileOps = pane->property("paneFileOps").value<FileOps *>();
         QVERIFY(fileOps);
 
-        // Press Delete on a.txt: must ask before permanently deleting, never
-        // delete silently.
+        // Press Delete on a.txt: must ask before permanently deleting, focus
+        // Cancel (erasing=true) so a reflexive Return cancels safely.
         QTRY_COMPARE(pane->property("current").toMap().value("name").toString(), QString("a.txt"));
         QTest::keyClick(window, Qt::Key_Delete);
         QQuickItem *confirmDialog = nullptr;
@@ -8185,22 +8186,27 @@ private slots:
                     return item;
             return nullptr;
         }()) != nullptr);
+        QVERIFY(confirmDialog->property("erasing").toBool());
         QVERIFY(confirmDialog->property("message").toString().contains("can't be moved to the trash"));
         QVERIFY(QFile::exists(home.filePath("a.txt")));
 
-        // Escape cancels without deleting.
-        QTest::keyClick(window, Qt::Key_Escape);
+        // Reflexive Return hits Cancel and leaves a.txt intact.
+        QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!confirmDialog->isVisible());
         QVERIFY(QFile::exists(home.filePath("a.txt")));
 
-        // Delete again and confirm with Return -> permanently deletes a.txt.
+        // Delete again, Tab to the destructive Delete button, and Return -> deletes a.txt.
         QTest::keyClick(window, Qt::Key_Delete);
         QTRY_VERIFY(confirmDialog->isVisible());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QCoreApplication::processEvents();
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!QFile::exists(home.filePath("a.txt")));
 
         // Paste over b.txt: ClashDialog warns that replacing deletes
         // permanently on a no-trash drive, and choosing Replace succeeds.
+        // Also verify trashUnsupported arriving while ClashDialog is open is
+        // queued and shown once ClashDialog closes rather than dropped.
         fileOps->copy({source.filePath("b.txt")});
         fileOps->paste(home.path());
         QTRY_COMPARE(fileOps->clash().value("name").toString(), QString("b.txt"));
@@ -8214,8 +8220,17 @@ private slots:
             }
             return false;
         }());
+        emit fileOps->trashUnsupported({home.filePath("c.txt")});
+        QCoreApplication::processEvents();
+        QVERIFY(!confirmDialog->isVisible());
+
         fileOps->answerClash("replace", false);
         QTRY_COMPARE(contents(home.filePath("b.txt")), QByteArray("new-b"));
+        QTRY_VERIFY(confirmDialog->isVisible());
+        QVERIFY(confirmDialog->property("message").toString().contains("c.txt"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!confirmDialog->isVisible());
+        QVERIFY(QFile::exists(home.filePath("c.txt")));
     }
 };
 

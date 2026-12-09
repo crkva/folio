@@ -6290,15 +6290,32 @@ private slots:
         ops.redo();
         QCOMPARE(notice.last().first().toString(), QString("There's nothing to redo."));
 
-        // 2. Move-replace over an existing file succeeds even when the mount
-        // also refuses RENAME_NOREPLACE (matching GVfs SFTP).
-        write(from.filePath("m.txt"), "moved");
-        write(to.filePath("m.txt"), "old-m");
+        // 2. Replacing without explicit allowPermanentReplace refuses to
+        // permanently delete the existing target.
+        write(from.filePath("refused.txt"), "new-refused");
+        write(to.filePath("refused.txt"), "old-refused");
         QString error;
         QList<FileOps::Step> steps;
         bool permanent = false;
+        QVERIFY(FileOps::transfer({from.filePath("refused.txt")}, to.path(), FileOps::Copy, &error,
+                                  {{from.filePath("refused.txt"), FileOps::Replace}}, nullptr, &steps, &permanent,
+                                  false)
+                    .isEmpty());
+        QVERIFY2(error.startsWith("Couldn't move refused.txt to the trash to replace it:"), qPrintable(error));
+        QVERIFY(!permanent);
+        QVERIFY(steps.isEmpty());
+        QCOMPARE(contents(to.filePath("refused.txt")), QByteArray("old-refused"));
+        QVERIFY(!hasStagingDirs(to.path()));
+
+        // 3. Move-replace over an existing file succeeds even when the mount
+        // also refuses RENAME_NOREPLACE (matching GVfs SFTP).
+        write(from.filePath("m.txt"), "moved");
+        write(to.filePath("m.txt"), "old-m");
+        error.clear();
+        steps.clear();
+        permanent = false;
         QCOMPARE(FileOps::transfer({from.filePath("m.txt")}, to.path(), FileOps::Move, &error,
-                                   {{from.filePath("m.txt"), FileOps::Replace}}, nullptr, &steps, &permanent),
+                                   {{from.filePath("m.txt"), FileOps::Replace}}, nullptr, &steps, &permanent, true),
                  QStringList({"m.txt"}));
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(permanent);
@@ -6307,13 +6324,13 @@ private slots:
         QCOMPARE(contents(to.filePath("m.txt")), QByteArray("moved"));
         QVERIFY(!hasStagingDirs(to.path()));
 
-        // 3. Replacing a symlink leaves its target untouched.
+        // 4. Replacing a symlink leaves its target untouched.
         write(to.filePath("target.txt"), "keep-target");
         QVERIFY(QFile::link(to.filePath("target.txt"), to.filePath("link.txt")));
         write(from.filePath("link.txt"), "real-file");
         permanent = false;
         QCOMPARE(FileOps::transfer({from.filePath("link.txt")}, to.path(), FileOps::Copy, &error,
-                                   {{from.filePath("link.txt"), FileOps::Replace}}, nullptr, &steps, &permanent),
+                                   {{from.filePath("link.txt"), FileOps::Replace}}, nullptr, &steps, &permanent, true),
                  QStringList({"link.txt"}));
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(permanent);
@@ -6322,7 +6339,7 @@ private slots:
         QCOMPARE(contents(to.filePath("target.txt")), QByteArray("keep-target"));
         QVERIFY(!hasStagingDirs(to.path()));
 
-        // 4. Folder merge replaces clashing inner files and preserves others.
+        // 5. Folder merge replaces clashing inner files and preserves others.
         QVERIFY(QDir(from.path()).mkpath("album/sub"));
         QVERIFY(QDir(to.path()).mkpath("album/sub"));
         write(from.filePath("album/a.jpg"), "new-jpg");
@@ -6331,7 +6348,7 @@ private slots:
         write(to.filePath("album/keep.jpg"), "keep");
         permanent = false;
         QCOMPARE(FileOps::transfer({from.filePath("album")}, to.path(), FileOps::Copy, &error,
-                                   {{from.filePath("album"), FileOps::Replace}}, nullptr, &steps, &permanent),
+                                   {{from.filePath("album"), FileOps::Replace}}, nullptr, &steps, &permanent, true),
                  QStringList({"album"}));
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(permanent);
@@ -6341,7 +6358,7 @@ private slots:
         QCOMPARE(contents(to.filePath("album/sub/c.jpg")), QByteArray("c"));
         QVERIFY(!hasStagingDirs(to.filePath("album")));
 
-        // 5. Failure during copy NEVER deletes or loses the existing target.
+        // 6. Failure during copy NEVER deletes or loses the existing target.
         if (::geteuid() != 0) {
             write(from.filePath("unreadable.txt"), "new-secret");
             write(to.filePath("unreadable.txt"), "precious-old");
@@ -6354,7 +6371,7 @@ private slots:
             permanent = false;
             QVERIFY(FileOps::transfer({from.filePath("unreadable.txt")}, to.path(), FileOps::Copy, &error,
                                       {{from.filePath("unreadable.txt"), FileOps::Replace}}, nullptr, &steps,
-                                      &permanent)
+                                      &permanent, true)
                         .isEmpty());
             QCOMPARE(error, QString("Couldn't copy unreadable.txt."));
             QVERIFY(!permanent);
@@ -6363,7 +6380,7 @@ private slots:
             QVERIFY(!hasStagingDirs(to.path()));
         }
 
-        // 6. Cancelling a copy mid-flight NEVER deletes or loses the target.
+        // 7. Cancelling a file copy mid-flight NEVER deletes or loses the target.
         const QString fifoPath = from.filePath("stream.bin");
         QVERIFY(mkfifo(QFile::encodeName(fifoPath).constData(), 0600) == 0);
         write(to.filePath("stream.bin"), "original-stream");
@@ -6372,7 +6389,7 @@ private slots:
             QString cancelError;
             bool cancelPermanent = false;
             return FileOps::transfer({fifoPath}, to.path(), FileOps::Copy, &cancelError,
-                                     {{fifoPath, FileOps::Replace}}, &job, nullptr, &cancelPermanent);
+                                     {{fifoPath, FileOps::Replace}}, &job, nullptr, &cancelPermanent, true);
         });
         int writer = -1;
         QVERIFY(QTest::qWaitFor([&] {
@@ -6389,6 +6406,43 @@ private slots:
         QVERIFY(fut.result().isEmpty());
         QCOMPARE(contents(to.filePath("stream.bin")), QByteArray("original-stream"));
         QVERIFY(!hasStagingDirs(to.path()));
+
+        // 8. Replacing an existing file with a folder that is cancelled mid-copy
+        // (so `to` is already occupied by the partial folder) NEVER destroys the
+        // staged original: it stays in `.replacing-*` and the error names it.
+        const QString folderSrc = from.filePath("replace-with-dir");
+        QVERIFY(QDir().mkpath(folderSrc));
+        const QString innerFifo = folderSrc + "/pipe";
+        QVERIFY(mkfifo(QFile::encodeName(innerFifo).constData(), 0600) == 0);
+        write(to.filePath("replace-with-dir"), "precious-file-content");
+
+        FileOps::Job dirJob;
+        QString dirCancelError;
+        bool dirCancelPermanent = true;
+        QFuture<QStringList> dirFut = QtConcurrent::run([&] {
+            return FileOps::transfer({folderSrc}, to.path(), FileOps::Copy, &dirCancelError,
+                                     {{folderSrc, FileOps::Replace}}, &dirJob, nullptr, &dirCancelPermanent, true);
+        });
+        int dirWriter = -1;
+        QVERIFY(QTest::qWaitFor([&] {
+            return (dirWriter = ::open(QFile::encodeName(innerFifo).constData(), O_WRONLY | O_NONBLOCK)) >= 0;
+        }));
+        const auto closeDirWriter = qScopeGuard([&] {
+            if (dirWriter >= 0)
+                ::close(dirWriter);
+        });
+        QVERIFY(::write(dirWriter, "part", 4) == 4);
+        QTRY_VERIFY(dirJob.bytes.load() >= 4);
+        dirJob.cancelled = true;
+        QTRY_VERIFY(dirFut.isFinished());
+
+        QVERIFY(QFileInfo(to.filePath("replace-with-dir")).isDir());
+        QVERIFY(!dirCancelPermanent);
+        const QStringList keptDirs = QDir(to.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden);
+        QCOMPARE(keptDirs.size(), 1);
+        const QString keptFile = to.filePath(keptDirs.first() + "/replace-with-dir");
+        QCOMPARE(contents(keptFile), QByteArray("precious-file-content"));
+        QCOMPARE(dirCancelError, QString("The one that was there is kept in %1.").arg(keptFile));
     }
 };
 
