@@ -165,14 +165,18 @@ FocusScope {
         else
             fileOps.trash(paths)
     }
-    function confirmDelete(paths) {
+    function confirmDelete(paths, noTrash) {
         if (paths.length === 0)
             return
         const name = paths[0].slice(paths[0].lastIndexOf("/") + 1)
-        openConfirm(qsTr("Delete for good?"),
-                    paths.length === 1 ? qsTr("%1 will be deleted permanently. This can't be undone.").arg(name)
-                                       : qsTr("%Ln items will be deleted permanently. This can't be undone.", "", paths.length),
-                    qsTr("Delete"), () => fileOps.deleteForever(paths))
+        const body = noTrash
+            ? (paths.length === 1
+               ? qsTr("%1 can't be moved to the trash and will be deleted permanently. This can't be undone.").arg(name)
+               : qsTr("%Ln items can't be moved to the trash and will be deleted permanently. This can't be undone.", "", paths.length))
+            : (paths.length === 1
+               ? qsTr("%1 will be deleted permanently. This can't be undone.").arg(name)
+               : qsTr("%Ln items will be deleted permanently. This can't be undone.", "", paths.length))
+        openConfirm(qsTr("Delete for good?"), body, qsTr("Delete"), () => fileOps.deleteForever(paths))
     }
     function emptyTrash() {
         const count = fileOps.trashCount()
@@ -385,6 +389,7 @@ FocusScope {
                 backend.expectSelection(name)
         }
         function onFailed(message) { backend.showMessage(message) }
+        function onTrashUnsupported(paths) { pane.confirmDelete(paths, true) }
         function onNotice(notice) { backend.showNotice(notice) }
         // Work asked for takes the last problem's place in the banner: a
         // copy tried again isn't hidden under the one that failed. Only

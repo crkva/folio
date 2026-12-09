@@ -228,7 +228,8 @@ public:
 
     // A name taken where things are going, asked about one at a time before
     // anything moves: {name, folder (its name), merge (a folder onto a
-    // folder), others (how many more clash after this one)}, or empty.
+    // folder), canTrash (whether the folder's drive supports trash), others
+    // (how many more clash after this one)}, or empty.
     QVariantMap clash() const;
     // "replace" (or merge, for folders), "skip" or "both"; `forAll` gives
     // the clashes still to come the same answer.
@@ -249,6 +250,9 @@ public:
     // Has every rename go as on a drive that can't rename without
     // replacing (some network ones), for tests.
     static inline bool drivesRefuseNoReplace = false;
+    // Has every trash fail as on a drive with no trash support (such as
+    // GVfs SFTP or network mounts), for tests.
+    static inline bool drivesRefuseTrash = false;
     static QMimeData *mimeDataFor(const QStringList &paths, bool cut);
     // The paths on the clipboard and whether they were cut.
     static QStringList pathsFrom(const QMimeData *data, bool *cut);
@@ -299,9 +303,12 @@ public:
     static QString infoFileFor(const QString &trashedPath);
     // Restores one item; returns where it went, or empty with `error` set.
     static QString restoreOne(const QString &trashedPath, QString *error, Job *job = nullptr);
+    // Whether the drive holding `path` supports moving items to the trash.
+    static bool canTrash(const QString &path);
     // Moves one item to the trash; returns where it is there, or empty with
     // `error` saying why, or with no error when it went but can't be found.
-    static QString trashOne(const QString &path, QString *error);
+    // Sets `unsupported` when the item's drive has no trash support.
+    static QString trashOne(const QString &path, QString *error, bool *unsupported = nullptr);
     // The items in the trash that came from `original`, and of them, which
     // newest isn't among `before`: where GIO just put it.
     static QStringList trashedFrom(const QString &original);
@@ -328,10 +335,11 @@ public:
     static QStringList clashes(const QStringList &paths, const QString &folder);
     // Copies or moves each path into `folder`, a clash as `choices` says
     // (keeping both when it doesn't); returns the new names. With `steps`,
-    // adds each change made, for undo.
+    // adds each change made, for undo (cleared if any replacement deleted
+    // the old item permanently on a drive with no trash).
     static QStringList transfer(const QStringList &paths, const QString &folder, Mode mode, QString *error,
                                 const QHash<QString, Choice> &choices = {}, Job *job = nullptr,
-                                QList<Step> *steps = nullptr);
+                                QList<Step> *steps = nullptr, bool *replacedPermanently = nullptr);
 
 signals:
     void busyChanged();
@@ -339,6 +347,9 @@ signals:
     void jobFinished();
     void clipboardChanged();
     void failed(const QString &message);
+    // Items whose drive has no trash support: the UI asks before deleting
+    // them permanently.
+    void trashUnsupported(const QStringList &paths);
     // Work was asked for, and nothing's in its way: what was said about
     // the work before it has been read. Not said for what work goes on to
     // by itself (an extraction placing what it unpacked), whose problems
@@ -468,6 +479,7 @@ private:
         QHash<QString, Choice> choices;
         std::function<void(const QHash<QString, Choice> &)> then;
         QStringList activePaths;
+        QHash<QString, bool> trashable;
     };
     std::optional<Pending> m_pending;
 };
