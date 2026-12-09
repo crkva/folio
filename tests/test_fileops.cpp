@@ -428,9 +428,10 @@ private slots:
                 out << e.name;
             return out.join(", ");
         };
-        // Named by where they are, ignoring case, hidden ones only when shown.
+        // Named by where they are, ignoring case, shallower paths first,
+        // hidden ones only when shown.
         QCOMPARE(names(false), QString("beach notes.txt, Photos/2024/Beach.jpg"));
-        QCOMPARE(names(true), QString(".cache/beach.tmp, beach notes.txt, Photos/2024/Beach.jpg"));
+        QCOMPARE(names(true), QString("beach notes.txt, .cache/beach.tmp, Photos/2024/Beach.jpg"));
         // Stopped, it gives nothing rather than half an answer.
         QVERIFY(FolderModel::search(dir.path(), "beach", false, "name", [] { return true; }).isEmpty());
 
@@ -559,6 +560,130 @@ private slots:
         const auto found = FolderModel::search(dir.path(), "match", false, "name");
         QCOMPARE(found.size(), 1);
         QCOMPARE(found.first().name, QString("real/match.txt"));
+    }
+
+    void folderSearchRanksExactMatchesFirst()
+    {
+        // Exact basename matches rank before prefix matches, which rank before
+        // substring matches; within a tier, shallower paths and then folders
+        // come first, with the chosen sort order breaking ties.
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("Downloads");
+        QDir(dir.path()).mkpath("Downloads_old");
+        QDir(dir.path()).mkpath("my_Downloads");
+        QDir(dir.path()).mkpath("code/Downloads");
+        QDir(dir.path()).mkpath("code/sightworld_v2/core/genai");
+        write(dir.filePath("downloads"), "exact-file");
+        write(dir.filePath("Downloads.txt"), "prefix-file");
+        write(dir.filePath("a_downloads.txt"), "sub-file");
+        write(dir.filePath("code/downloads"), "deep-exact-file");
+        write(dir.filePath("code/sightworld_v2/core/genai/downloads_helper.py"), "deep-prefix-file");
+        write(dir.filePath("code/sightworld_v2/core/genai/get_downloads.py"), "deep-sub-file");
+
+        auto names = [&](const QString &query, const QString &sort = "name", bool foldersFirst = false) {
+            QStringList out;
+            for (const auto &e : FolderModel::search(dir.path(), query, false, sort, {}, 1000, QLocale(), {}, {}, foldersFirst))
+                out << e.name;
+            return out;
+        };
+
+        const QStringList expected{
+            "Downloads",                                       // tier 0 (exact), depth 0, dir
+            "downloads",                                       // tier 0 (exact), depth 0, file
+            "code/Downloads",                                  // tier 0 (exact), depth 1, dir
+            "code/downloads",                                  // tier 0 (exact), depth 1, file
+            "Downloads_old",                                   // tier 1 (prefix), depth 0, dir
+            "Downloads.txt",                                   // tier 1 (prefix), depth 0, file
+            "code/sightworld_v2/core/genai/downloads_helper.py", // tier 1 (prefix), depth 4, file
+            "my_Downloads",                                    // tier 2 (substring), depth 0, dir
+            "a_downloads.txt",                                 // tier 2 (substring), depth 0, file
+            "code/sightworld_v2/core/genai/get_downloads.py",  // tier 2 (substring), depth 4, file
+        };
+        QCOMPARE(names("Downloads"), expected);
+        // Case-insensitive and trimmed queries rank the same way.
+        QCOMPARE(names("  downloads  "), expected);
+
+        // Exact top-level folder stays first across every sort mode, even with
+        // foldersFirst off (including size and kind where folders normally sort later).
+        for (const QString &sort : FolderModel::sortModes()) {
+            const QStringList ranked = names("Downloads", sort, false);
+            QCOMPARE(ranked.first(), QString("Downloads"));
+            QCOMPARE(ranked.at(1), QString("downloads"));
+            QCOMPARE(ranked.at(2), QString("code/Downloads"));
+        }
+
+        // Shallow files still outrank deeply nested directories in the same tier.
+        QTemporaryDir shallow;
+        QDir(shallow.path()).mkpath("code/vendor/pkg/reports");
+        write(shallow.filePath("report.pdf"), "x");
+        QStringList shallowNames;
+        for (const auto &e : FolderModel::search(shallow.path(), "report", false, "name"))
+            shallowNames << e.name;
+        QCOMPARE(shallowNames, QStringList({"report.pdf", "code/vendor/pkg/reports"}));
+
+        // Live model streaming (insertFound) and refresh (!fresh reload) keep
+        // the exact same ranked order as synchronous search().
+        FolderModel model;
+        QSignalSpy loaded(&model, &FolderModel::loaded);
+        model.setPath(dir.path());
+        QVERIFY(loaded.wait(3000));
+        model.setQuery("Downloads");
+        QTRY_VERIFY(!model.loading());
+        QStringList streamed;
+        for (int row = 0; row < model.count(); ++row)
+            streamed << model.get(row).value("name").toString();
+        QCOMPARE(streamed, expected);
+
+        model.reload();
+        QTRY_VERIFY(!model.loading());
+        QStringList refreshed;
+        for (int row = 0; row < model.count(); ++row)
+            refreshed << model.get(row).value("name").toString();
+        QCOMPARE(refreshed, expected);
+
+        // Trash search across multiple drives also keeps exact matches first.
+        QTemporaryDir trashA, trashB;
+        QDir().mkpath(trashA.filePath("files/code"));
+        QDir().mkpath(trashB.filePath("files/Downloads"));
+        write(trashA.filePath("files/code/downloads_helper.py"), "x");
+        const auto trashFound = FolderModel::listTrash({trashA.path(), trashB.path()}, "Downloads", false, "name");
+        QCOMPARE(trashFound.size(), 2);
+        QCOMPARE(trashFound.at(0).name, QString("Downloads"));
+        QCOMPARE(trashFound.at(1).name, QString("code/downloads_helper.py"));
+
+        // Extension-only queries (no name text) follow the user's sort order.
+        QTemporaryDir extDir;
+        QDir(extDir.path()).mkpath("deep/sub");
+        write(extDir.filePath("small.jpg"), "a");
+        write(extDir.filePath("deep/sub/big.jpg"), QByteArray(100, 'b'));
+        const auto bySize = FolderModel::search(extDir.path(), "ext:jpg", false, "size");
+        QCOMPARE(bySize.size(), 2);
+        QCOMPARE(bySize.at(0).name, QString("deep/sub/big.jpg"));
+        QCOMPARE(bySize.at(1).name, QString("small.jpg"));
+
+        // Combined name + ext: query still ranks prefix matches ahead of substrings.
+        QCOMPARE(names("downloads ext:txt"), QStringList({"Downloads.txt", "a_downloads.txt"}));
+
+        // Keyed sortEntries() and pairwise before() agree across locales and sort modes.
+        const auto raw = FolderModel::search(dir.path(), "Downloads", false, "name");
+        for (const QLocale &locale : {QLocale("en_US"), QLocale("sv_SE"), QLocale::c()}) {
+            for (const QString &sort : FolderModel::sortModes()) {
+                for (bool foldersFirst : {false, true}) {
+                    auto keyed = raw, compared = raw;
+                    std::reverse(keyed.begin(), keyed.end());
+                    std::reverse(compared.begin(), compared.end());
+                    FolderModel::sortEntries(keyed, sort, locale, foldersFirst, "Downloads");
+                    std::stable_sort(compared.begin(), compared.end(),
+                                     FolderModel::before(sort, locale, foldersFirst, "Downloads"));
+                    QStringList a, b;
+                    for (int i = 0; i < keyed.size(); ++i) {
+                        a << keyed[i].name;
+                        b << compared[i].name;
+                    }
+                    QCOMPARE(a, b);
+                }
+            }
+        }
     }
 
     void folderModelSwapsFoldersWithoutAnEmptyFrame()
