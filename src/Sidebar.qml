@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Folio 1.0
 import "Format.js" as Format
 
 // Home's folders, pinned folders, views, drives and plugins' sections. The one holding the current folder stays lit while you
@@ -480,6 +481,9 @@ Rectangle {
         clip: true
         acceptedButtons: Qt.NoButton
         boundsBehavior: Flickable.StopAtBounds
+        flickDeceleration: 1800
+        maximumFlickVelocity: 5000
+        KineticScroll { target: flick }
 
         ColumnLayout {
             id: column
