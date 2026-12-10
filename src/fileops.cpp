@@ -1998,12 +1998,19 @@ bool FileOps::canTrash(const QString &path) {
             break;
         trashBase = parent;
     }
+    const QFileInfo info(path);
+    // Destination folders may be symlinks to another drive (such as a local
+    // link to a remote mount), so follow directory links before checking their
+    // drive and GIO trash capability.
+    const QString target = info.isDir() && !info.canonicalFilePath().isEmpty() ? info.canonicalFilePath() : path;
     struct stat itemSt{}, trashSt{};
-    if (::lstat(QFile::encodeName(path).constData(), &itemSt) == 0
-        && ::lstat(QFile::encodeName(trashBase).constData(), &trashSt) == 0
+    const int statRc = info.isDir() ? ::stat(QFile::encodeName(target).constData(), &itemSt)
+                                    : ::lstat(QFile::encodeName(target).constData(), &itemSt);
+    if (statRc == 0
+        && ::stat(QFile::encodeName(trashBase).constData(), &trashSt) == 0
         && itemSt.st_dev == trashSt.st_dev)
         return true;
-    GFile *file = g_file_new_for_path(QFile::encodeName(path).constData());
+    GFile *file = g_file_new_for_path(QFile::encodeName(target).constData());
     const bool noTrash = gioReportsNoTrash(file);
     g_object_unref(file);
     return !noTrash;

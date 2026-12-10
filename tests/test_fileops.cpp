@@ -20,6 +20,28 @@
 
 #include "filemanager1.h"
 
+// GIO's headers use `signals` as a struct member, which Qt defines as a
+// keyword.
+#undef signals
+#include <gio/gio.h>
+#define signals Q_SIGNALS
+
+// Probes GIO directly for `access::can-trash == FALSE`, independent of
+// FileOps::canTrash(), so cross-drive tests only run when the other drive
+// genuinely lacks usable trash support on this host.
+static bool gioDeniesTrash(const QString &path)
+{
+    GFile *file = g_file_new_for_path(QFile::encodeName(path).constData());
+    GFileInfo *info = g_file_query_info(file, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH,
+                                        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr);
+    const bool denied = info && g_file_info_has_attribute(info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH)
+                        && !g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH);
+    if (info)
+        g_object_unref(info);
+    g_object_unref(file);
+    return denied;
+}
+
 // Runs the event loop as Folio's runs once its last window has closed: it
 // ends as soon as nothing holds the application, or fails after ten seconds.
 static int lastWindowClosed()
@@ -6230,16 +6252,51 @@ private slots:
         QCOMPARE(contents(data.filePath("Trash/files/a.txt")), QByteArray("alpha"));
         QCOMPARE(ops.undoName(), QString("Undo Delete"));
 
-        // Exercise real GIO NOT_SUPPORTED when another drive exists (e.g. /tmp
-        // tmpfs vs a different filesystem for XDG_DATA_HOME).
+        // Exercise real GIO NOT_SUPPORTED when another drive exists and GIO
+        // confirms `dir`'s filesystem has no usable trash (e.g. /tmp tmpfs vs
+        // a different filesystem for XDG_DATA_HOME). Skip cleanly on hosts
+        // where the temporary filesystem supports per-drive trash.
         if (const auto other = elsewhere()) {
             const auto otherData = dataHomeAt(other->path());
-            QVERIFY(!FileOps::canTrash(b));
-            QString error;
-            bool unsupported = false;
-            QVERIFY(FileOps::trashOne(b, &error, &unsupported).isEmpty());
-            QVERIFY(unsupported);
-            QVERIFY(QFile::exists(b));
+            if (gioDeniesTrash(b) && gioDeniesTrash(dir.path())) {
+                QVERIFY(!FileOps::canTrash(b));
+                QVERIFY(!FileOps::canTrash(dir.path()));
+                QString error;
+                bool unsupported = false;
+                QVERIFY(FileOps::trashOne(b, &error, &unsupported).isEmpty());
+                QVERIFY(unsupported);
+                QVERIFY(QFile::exists(b));
+
+                // A local symlink on the home-trash drive pointing to a folder
+                // on the no-trash drive must follow the link in canTrash(),
+                // warn in the clash dialog, and succeed when replacing through
+                // the link.
+                const QString linkToNoTrash = other->filePath("remote-link");
+                QVERIFY(QFile::link(dir.path(), linkToNoTrash));
+                QVERIFY(!FileOps::canTrash(linkToNoTrash));
+
+                // A symlink to a regular file on the no-trash drive still lives
+                // on the home-trash drive itself and can be trashed.
+                const QString linkToFile = other->filePath("file-link");
+                QVERIFY(QFile::link(b, linkToFile));
+                QVERIFY(FileOps::canTrash(linkToFile));
+
+                const QString src = other->filePath("b.txt");
+                write(src, "replacement-through-link");
+                FileOps linkOps;
+                QSignalSpy linkFailed(&linkOps, &FileOps::failed);
+                QSignalSpy linkDone(&linkOps, &FileOps::done);
+                linkOps.copy({src});
+                linkOps.paste(linkToNoTrash);
+                QCOMPARE(linkOps.clash().value("name").toString(), QString("b.txt"));
+                QCOMPARE(linkOps.clash().value("canTrash").toBool(), false);
+                linkOps.answerClash("replace", false);
+                QTRY_COMPARE(linkDone.count(), 1);
+                QTRY_VERIFY(linkOps.busy().isEmpty());
+                QCOMPARE(linkFailed.count(), 0);
+                QCOMPARE(contents(b), QByteArray("replacement-through-link"));
+                QVERIFY(QDir(dir.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+            }
         }
     }
 
@@ -6443,6 +6500,26 @@ private slots:
         const QString keptFile = to.filePath(keptDirs.first() + "/replace-with-dir");
         QCOMPARE(contents(keptFile), QByteArray("precious-file-content"));
         QCOMPARE(dirCancelError, QString("The one that was there is kept in %1.").arg(keptFile));
+
+        // 9. Pasting and replacing through a symlinked destination folder
+        // reports canTrash=false and replaces the target cleanly.
+        const QString destLink = from.filePath("dest-link");
+        QVERIFY(QFile::link(to.path(), destLink));
+        write(from.filePath("via-link.txt"), "new-via-link");
+        write(to.filePath("via-link.txt"), "old-via-link");
+        FileOps linkOps;
+        QSignalSpy linkFailed(&linkOps, &FileOps::failed);
+        QSignalSpy linkDone(&linkOps, &FileOps::done);
+        linkOps.copy({from.filePath("via-link.txt")});
+        linkOps.paste(destLink);
+        QCOMPARE(linkOps.clash().value("name").toString(), QString("via-link.txt"));
+        QCOMPARE(linkOps.clash().value("canTrash").toBool(), false);
+        linkOps.answerClash("replace", false);
+        QTRY_COMPARE(linkDone.count(), 1);
+        QTRY_VERIFY(linkOps.busy().isEmpty());
+        QCOMPARE(linkFailed.count(), 0);
+        QCOMPARE(contents(to.filePath("via-link.txt")), QByteArray("new-via-link"));
+        QCOMPARE(QDir(to.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden), keptDirs);
     }
 };
 

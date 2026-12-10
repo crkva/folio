@@ -304,6 +304,8 @@ public:
     // Restores one item; returns where it went, or empty with `error` set.
     static QString restoreOne(const QString &trashedPath, QString *error, Job *job = nullptr);
     // Whether the drive holding `path` supports moving items to the trash.
+    // Follows directory symlinks so checking a destination folder inspects the
+    // target drive rather than the link itself.
     static bool canTrash(const QString &path);
     // Moves one item to the trash; returns where it is there, or empty with
     // `error` saying why, or with no error when it went but can't be found.
