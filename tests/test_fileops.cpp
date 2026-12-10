@@ -664,26 +664,154 @@ private slots:
         // Combined name + ext: query still ranks prefix matches ahead of substrings.
         QCOMPARE(names("downloads ext:txt"), QStringList({"Downloads.txt", "a_downloads.txt"}));
 
-        // Keyed sortEntries() and pairwise before() agree across locales and sort modes.
+        // Keyed sortEntries(), pairwise before(), and multi-batch insertFound()
+        // agree across locales, sort modes, and equal-rank ties.
+        auto makeEntry = [](const QString &name, bool isDir, const QString &kind, const QString &ext,
+                            qint64 size, qint64 mtimeSecs) {
+            FolderModel::Entry e;
+            e.name = name;
+            e.path = "/root/" + name;
+            e.isDir = isDir;
+            e.kind = kind;
+            e.extension = ext;
+            e.size = size;
+            e.modified = QDateTime::fromSecsSinceEpoch(mtimeSecs);
+            return e;
+        };
+        const QVector<FolderModel::Entry> rankedEntries{
+            makeEntry("Downloads", true, "folder", {}, 0, 100),                     // tier 0, depth 0, dir
+            makeEntry("downloads", false, "other", {}, 10, 100),                    // tier 0, depth 0, file
+            // Equal-rank group: tier 0 (exact), depth 1, dirs differing in name & date.
+            makeEntry("alpha/Downloads", true, "folder", {}, 0, 200),
+            makeEntry("beta/Downloads", true, "folder", {}, 0, 500),
+            // Equal-rank group: tier 0 (exact), depth 1, files differing in name, kind, ext, size, date.
+            makeEntry("alpha/downloads", false, "image", "JPG", 50, 200),
+            makeEntry("beta/downloads", false, "text", "TXT", 500, 500),
+            // Equal-rank group: tier 1 (prefix), depth 0, files differing in name (å vs z),
+            // kind, extension (including same kind with distinct extensions), size, and date.
+            makeEntry("downloads_zeta.jpg", false, "image", "JPG", 300, 100),
+            makeEntry("downloads_åsa.png", false, "image", "PNG", 100, 400),
+            makeEntry("downloads_mid.txt", false, "text", "TXT", 400, 300),
+            makeEntry("downloads_alpha.md", false, "text", "MD", 200, 200),
+            makeEntry("sub_downloads.txt", false, "text", "TXT", 150, 150),         // tier 2, depth 0, file
+            // Equal-rank group: tier 2 (substring), depth 2, files differing in name, size, date.
+            makeEntry("x/y/a_downloads.bin", false, "other", "BIN", 20, 200),
+            makeEntry("x/y/b_downloads.bin", false, "other", "BIN", 10, 100),
+        };
+
+        // Deterministic two-batch streaming: batch 1 delivers partial/deep matches
+        // and half of each equal-rank group into an empty model; batch 2 delivers
+        // exact top-level matches and remaining equal-rank peers into a non-empty
+        // model, directly exercising insertFound()'s std::upper_bound(..., before) path.
+        for (const QString &sort : FolderModel::sortModes()) {
+            for (bool foldersFirst : {false, true}) {
+                FolderModel batched;
+                batched.setSortMode(sort);
+                batched.setFoldersFirst(foldersFirst);
+                batched.setQuery("Downloads");
+
+                QVector<FolderModel::Entry> batch1, batch2;
+                for (const auto &e : rankedEntries) {
+                    if (e.name == "Downloads" || e.name == "downloads"
+                        || e.name == "alpha/Downloads" || e.name == "alpha/downloads"
+                        || e.name == "downloads_åsa.png" || e.name == "downloads_alpha.md"
+                        || e.name == "x/y/a_downloads.bin")
+                        batch2.push_back(e);
+                    else
+                        batch1.push_back(e);
+                }
+
+                batched.insertFound(batch1);
+                QCOMPARE(batched.count(), batch1.size());
+                QVERIFY(batched.get(0).value("name").toString() != QString("Downloads"));
+
+                batched.insertFound(batch2);
+                QCOMPARE(batched.count(), rankedEntries.size());
+                QCOMPARE(batched.get(0).value("name").toString(), QString("Downloads"));
+                QCOMPARE(batched.get(1).value("name").toString(), QString("downloads"));
+
+                auto expectedSorted = rankedEntries;
+                FolderModel::sortEntries(expectedSorted, sort, QLocale(), foldersFirst, "Downloads");
+                QStringList gotNames, wantNames;
+                for (int row = 0; row < batched.count(); ++row)
+                    gotNames << batched.get(row).value("name").toString();
+                for (const auto &e : expectedSorted)
+                    wantNames << e.name;
+                QCOMPARE(gotNames, wantNames);
+            }
+        }
+
         const auto raw = FolderModel::search(dir.path(), "Downloads", false, "name");
-        for (const QLocale &locale : {QLocale("en_US"), QLocale("sv_SE"), QLocale::c()}) {
-            for (const QString &sort : FolderModel::sortModes()) {
-                for (bool foldersFirst : {false, true}) {
-                    auto keyed = raw, compared = raw;
-                    std::reverse(keyed.begin(), keyed.end());
-                    std::reverse(compared.begin(), compared.end());
-                    FolderModel::sortEntries(keyed, sort, locale, foldersFirst, "Downloads");
-                    std::stable_sort(compared.begin(), compared.end(),
-                                     FolderModel::before(sort, locale, foldersFirst, "Downloads"));
-                    QStringList a, b;
-                    for (int i = 0; i < keyed.size(); ++i) {
-                        a << keyed[i].name;
-                        b << compared[i].name;
+        QHash<QString, QStringList> prefixOrderBySort;
+        QStringList svPrefixOrder;
+        for (const QVector<FolderModel::Entry> *fixture : {&raw, &rankedEntries}) {
+            const bool isRankedFixture = (fixture == &rankedEntries);
+            for (const QLocale &locale : {QLocale("en_US"), QLocale("sv_SE"), QLocale::c()}) {
+                for (const QString &sort : FolderModel::sortModes()) {
+                    for (bool foldersFirst : {false, true}) {
+                        auto keyed = *fixture, compared = *fixture;
+                        std::reverse(keyed.begin(), keyed.end());
+                        std::reverse(compared.begin(), compared.end());
+                        FolderModel::sortEntries(keyed, sort, locale, foldersFirst, "Downloads");
+                        std::stable_sort(compared.begin(), compared.end(),
+                                         FolderModel::before(sort, locale, foldersFirst, "Downloads"));
+                        QStringList a, b;
+                        for (int i = 0; i < keyed.size(); ++i) {
+                            a << keyed[i].name;
+                            b << compared[i].name;
+                        }
+                        QCOMPARE(a, b);
+
+                        if (isRankedFixture && !foldersFirst) {
+                            // Equal-rank groups stay in their ranked slices across every mode.
+                            QCOMPARE(a.at(0), QString("Downloads"));
+                            QCOMPARE(a.at(1), QString("downloads"));
+                            const QStringList exactDirs = a.mid(2, 2);
+                            const QStringList exactFiles = a.mid(4, 2);
+                            const QStringList prefixFiles = a.mid(6, 4);
+                            if (locale == QLocale("en_US")) {
+                                prefixOrderBySort.insert(sort, prefixFiles);
+                                if (sort == "name") {
+                                    QCOMPARE(exactDirs, QStringList({"alpha/Downloads", "beta/Downloads"}));
+                                    QCOMPARE(exactFiles, QStringList({"alpha/downloads", "beta/downloads"}));
+                                    QCOMPARE(prefixFiles, QStringList({"downloads_alpha.md", "downloads_åsa.png",
+                                                                       "downloads_mid.txt", "downloads_zeta.jpg"}));
+                                } else if (sort == "kind") {
+                                    QCOMPARE(exactFiles, QStringList({"alpha/downloads", "beta/downloads"}));
+                                    QCOMPARE(prefixFiles, QStringList({"downloads_zeta.jpg", "downloads_åsa.png",
+                                                                       "downloads_alpha.md", "downloads_mid.txt"}));
+                                } else if (sort == "size") {
+                                    QCOMPARE(exactFiles, QStringList({"beta/downloads", "alpha/downloads"}));
+                                    QCOMPARE(prefixFiles, QStringList({"downloads_mid.txt", "downloads_zeta.jpg",
+                                                                       "downloads_alpha.md", "downloads_åsa.png"}));
+                                } else if (sort == "modified") {
+                                    QCOMPARE(exactDirs, QStringList({"beta/Downloads", "alpha/Downloads"}));
+                                    QCOMPARE(exactFiles, QStringList({"beta/downloads", "alpha/downloads"}));
+                                    QCOMPARE(prefixFiles, QStringList({"downloads_åsa.png", "downloads_mid.txt",
+                                                                       "downloads_alpha.md", "downloads_zeta.jpg"}));
+                                } else if (sort == "oldest") {
+                                    QCOMPARE(exactDirs, QStringList({"alpha/Downloads", "beta/Downloads"}));
+                                    QCOMPARE(exactFiles, QStringList({"alpha/downloads", "beta/downloads"}));
+                                    QCOMPARE(prefixFiles, QStringList({"downloads_zeta.jpg", "downloads_alpha.md",
+                                                                       "downloads_mid.txt", "downloads_åsa.png"}));
+                                }
+                            } else if (locale == QLocale("sv_SE") && sort == "name") {
+                                svPrefixOrder = prefixFiles;
+                            }
+                        }
                     }
-                    QCOMPARE(a, b);
                 }
             }
         }
+        // Every sort mode produces a genuinely distinct ordering within the equal-rank group,
+        // and Swedish collation differs from English on å vs z.
+        QSet<QStringList> distinctOrders;
+        for (const QString &sort : FolderModel::sortModes())
+            distinctOrders.insert(prefixOrderBySort.value(sort));
+        QCOMPARE(distinctOrders.size(), FolderModel::sortModes().size());
+        QCOMPARE(svPrefixOrder, QStringList({"downloads_alpha.md", "downloads_mid.txt",
+                                             "downloads_zeta.jpg", "downloads_åsa.png"}));
+        QVERIFY(svPrefixOrder != prefixOrderBySort.value("name"));
     }
 
     void folderModelSwapsFoldersWithoutAnEmptyFrame()
