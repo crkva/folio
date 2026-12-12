@@ -1865,9 +1865,11 @@ void FileOps::extract(const QStringList &archives) {
                             forgetRedos();
                         if (!steps.isEmpty())
                             remember({Extracting, from.first(), int(from.size()), steps});
+                        // Permanent replacement placed an item but cleared the undo steps.
+                        const bool placedAny = result.deletedPermanently || !steps.isEmpty();
                         if (!result.error.isEmpty())
                             emit failed(result.error);
-                        else if (job.cancelled && steps.isEmpty())
+                        else if (job.cancelled && !placedAny)
                             emit notice(count == 1 ? tr("Stopped extracting %1; nothing was extracted.").arg(name)
                                                    : tr("Stopped extracting; nothing was extracted."));
                         else if (job.cancelled)

@@ -4475,6 +4475,42 @@ private slots:
         QCOMPARE(contents(dir.filePath("notes/a.txt")), QByteArray("old"));
     }
 
+    void extractStopReportsPermanentReplacement()
+    {
+        if (QStandardPaths::findExecutable("bsdtar").isEmpty())
+            QSKIP("Extracting needs bsdtar.");
+        QTemporaryDir dir, source;
+        FileOps::forgetHistory();
+        FileOps::drivesRefuseTrash = true;
+        const auto restoreTrash = qScopeGuard([] { FileOps::drivesRefuseTrash = false; });
+        write(source.filePath("a.txt"), "new-a");
+        write(source.filePath("b.txt"), "new-b");
+        pack(dir.filePath("one.zip"), source.path(), {"a.txt"});
+        pack(dir.filePath("two.zip"), source.path(), {"b.txt"});
+        write(dir.filePath("a.txt"), "old-a");
+        write(dir.filePath("b.txt"), "old-b");
+
+        FileOps ops;
+        QSignalSpy clash(&ops, &FileOps::clashChanged), notice(&ops, &FileOps::notice);
+        ops.extract({dir.filePath("one.zip"), dir.filePath("two.zip")});
+        QVERIFY(clash.wait(5000));
+        QCOMPARE(ops.clash().value("name").toString(), QString("a.txt"));
+        QCOMPARE(ops.clash().value("canTrash").toBool(), false);
+        ops.answerClash("replace", false);
+        QCOMPARE(ops.clash().value("name").toString(), QString("b.txt"));
+        ops.answerClash("skip", false);
+
+        // Stop once placement has finished on the worker, before its result
+        // reaches the UI thread.
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        ops.cancel();
+        QTRY_COMPARE(notice.count(), 1);
+        QCOMPARE(contents(dir.filePath("a.txt")), QByteArray("new-a"));
+        QCOMPARE(contents(dir.filePath("b.txt")), QByteArray("old-b"));
+        QCOMPARE(ops.undoName(), QString());
+        QCOMPARE(notice.first().first().toString(), QString("Stopped extracting; only part was extracted."));
+    }
+
     void extractRefusesWhatWouldLandOutside()
     {
         // bsdtar refuses ".." and links leading out, and an archive with
