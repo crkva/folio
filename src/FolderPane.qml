@@ -427,7 +427,6 @@ FocusScope {
                 return
             const leftBehind = backend.leftBehind()
             const leaveUnselected = backend.leaveUnselected()
-            const pending = backend.takeSelection()
             const same = backend.folder.path === pane.loadedPath
             // A new search starts on its first result; ending one keeps the
             // cursor on what it found.
@@ -442,9 +441,21 @@ FocusScope {
             // contents beside it in the columns, while the answer is the
             // folder shown. An item picked to show is still shown.
             const answersHere = !!chooser && chooser.mode !== "open"
+            const wanted = backend.pendingSelection()
             // Going up or back names the folder just left, whether or not it
             // had loaded; anything else pending was picked.
-            const arrived = pending ? leftBehind : !same
+            const arrived = wanted ? leftBehind : !same
+            // A remembered listing can predate a newly arrived item; keep the
+            // pending selection until the background re-read delivers it.
+            if (backend.folder.cached && wanted && !((answersHere || leaveUnselected) && arrived)
+                    && backend.folder.indexOf(wanted) < 0) {
+                backend.folder.selectOnly(-1)
+                view.item.letGo()
+                pane.cursorLetGo = false
+                pane.lastPath = ""
+                return
+            }
+            const pending = backend.takeSelection()
             if (pending || !same)
                 pane.cursorLetGo = false
             if ((answersHere || leaveUnselected) && arrived) {

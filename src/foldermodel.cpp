@@ -402,6 +402,7 @@ void FolderModel::loadPath() {
         ++m_countGeneration;
         *m_latestCount = m_countGeneration;
         m_recountAll = false;
+        setCached(false);
         setLoading(false);
         setError({});
         clearEntries();
@@ -410,12 +411,16 @@ void FolderModel::loadPath() {
     if (m_query.isEmpty()) {
         if (const auto *cached = recentListings().object(cacheKey())) {
             m_staleClear.stop();
+            setCached(true);
             setEntries(*cached);
             setError({});
             emit loaded();
         } else {
+            setCached(false);
             m_staleClear.start();
         }
+    } else {
+        setCached(false);
     }
     // Plugins' views have nothing to watch: their plugins are polled. Recents
     // also watches its parent because its first listing may create the file,
@@ -1999,6 +2004,7 @@ void FolderModel::reload() {
             if (!m_watcher.directories().contains(dir + "/files"))
                 m_watcher.addPath(dir + "/files");
         setError(error);
+        setCached(false);
         setLoading(false);
         emit loaded();
         if (error.isEmpty())
@@ -2331,6 +2337,7 @@ void FolderModel::searchHere(quint64 generation) {
     // replaces them only if they've changed once it's done.
     const bool fresh = query != m_shownQuery;
     m_shownQuery = query;
+    setCached(false);
     m_staleClear.stop();
     if (fresh)
         clearEntries();
@@ -2582,6 +2589,13 @@ void FolderModel::setLoading(bool loading) {
         return;
     m_loading = loading;
     emit loadingChanged();
+}
+
+void FolderModel::setCached(bool cached) {
+    if (cached == m_cached)
+        return;
+    m_cached = cached;
+    emit cachedChanged();
 }
 
 void FolderModel::setError(const QString &error) {
