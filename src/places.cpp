@@ -260,7 +260,6 @@ bool Places::isUnprobedPath(const QString &path, const QList<MountEntry> &mounts
     std::reverse(todo.begin(), todo.end());
     QString done;
     int links = 0;
-    bool enteredUnprobed = false;
     constexpr int maxLinks = 40;
 
     while (!todo.isEmpty()) {
@@ -268,29 +267,23 @@ bool Places::isUnprobedPath(const QString &path, const QList<MountEntry> &mounts
         if (part == QLatin1String("."))
             continue;
         if (part == QLatin1String("..")) {
-            if (enteredUnprobed)
-                return true;
             const qsizetype slash = done.lastIndexOf(QLatin1Char('/'));
             done = slash > 0 ? done.left(slash) : QString();
             continue;
         }
         const QString next = done + QLatin1Char('/') + part;
-        if (isDirectlyUnprobed(next)) {
-            done = next;
-            enteredUnprobed = true;
+        // Even a local mount beyond this point may require resolving a remote path.
+        if (isDirectlyUnprobed(next))
+            return true;
+        if (const auto target = readLinkTarget(next)) {
+            if (++links > maxLinks)
+                return false;
+            if (target->startsWith(QLatin1Char('/')))
+                done.clear();
+            const QStringList parts = target->split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            for (qsizetype i = parts.size() - 1; i >= 0; --i)
+                todo.append(parts.at(i));
             continue;
-        }
-        if (!enteredUnprobed) {
-            if (const auto target = readLinkTarget(next)) {
-                if (++links > maxLinks)
-                    return false;
-                if (target->startsWith(QLatin1Char('/')))
-                    done.clear();
-                const QStringList parts = target->split(QLatin1Char('/'), Qt::SkipEmptyParts);
-                for (qsizetype i = parts.size() - 1; i >= 0; --i)
-                    todo.append(parts.at(i));
-                continue;
-            }
         }
         done = next;
     }

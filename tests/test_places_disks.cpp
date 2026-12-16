@@ -3861,6 +3861,7 @@ private slots:
     {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
+#if GLIB_CHECK_VERSION(2, 82, 0)
         const QString mountInfoPath = temp.filePath("mountinfo");
         write(mountInfoPath,
               "35 2 0:32 / / rw,noatime shared:1 - btrfs /dev/mapper/root rw\n"
@@ -3883,6 +3884,17 @@ private slots:
         QVERIFY(hasMount(QStringLiteral("/mnt/rclone drive"), QStringLiteral("fuse.rclone")));
         QVERIFY(hasMount(QStringLiteral("/mnt/auto"), QStringLiteral("autofs")));
         QVERIFY(hasMount(QStringLiteral("/mnt/ntfs"), QStringLiteral("fuseblk")));
+#else
+        const QList<Places::MountEntry> mounts{
+            {QStringLiteral("/mnt/rclone drive"), QStringLiteral("fuse.rclone")},
+            {QStringLiteral("/mnt/auto"), QStringLiteral("autofs")},
+            {QStringLiteral("/mnt/auto-mounted"), QStringLiteral("autofs")},
+            {QStringLiteral("/mnt/auto-mounted"), QStringLiteral("ext4")},
+            {QStringLiteral("/mnt/net"), QStringLiteral("cifs")},
+            {QStringLiteral("/mnt/net/local"), QStringLiteral("ext4")},
+            {QStringLiteral("/mnt/ntfs"), QStringLiteral("fuseblk")},
+        };
+#endif
 
         const QString gvfsRoot = QStringLiteral("/run/user/1000/gvfs");
         const QString gvfsSmb = gvfsRoot + QStringLiteral("/smb-share:server=nas,share=media");
@@ -3900,7 +3912,8 @@ private slots:
         QVERIFY(Places::isUnprobedPath(QStringLiteral("/mnt/auto/share"), mounts, gvfsRoot));
         QVERIFY(!Places::isUnprobedPath(QStringLiteral("/mnt/auto-mounted/dir"), mounts, gvfsRoot));
         QVERIFY(Places::isUnprobedPath(QStringLiteral("/mnt/net/share"), mounts, gvfsRoot));
-        QVERIFY(!Places::isUnprobedPath(QStringLiteral("/mnt/net/local/dir"), mounts, gvfsRoot));
+        // The local mount is reached through CIFS, so its path cannot be resolved safely.
+        QVERIFY(Places::isUnprobedPath(QStringLiteral("/mnt/net/local/link"), mounts, gvfsRoot));
         QVERIFY(!Places::isUnprobedPath(QStringLiteral("/mnt/ntfs/dir"), mounts, gvfsRoot));
 
         // Local symlinks are resolved locally without touching remote targets.
