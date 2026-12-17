@@ -409,11 +409,7 @@ FocusScope {
     Connections {
         target: backend.folder
         function onModelAboutToBeReset() {
-            const sameView = view.item
-                          && backend.folder.path === pane.loadedPath
-                          && backend.folder.query === pane.loadedQuery
-                          && JSON.stringify(backend.folder.filter) === pane.loadedFilter
-            pane.savedScrollY = sameView ? view.item.scrollY() : -1
+            pane.savedScrollY = view.item ? view.item.scrollY() : -1
         }
         // Narrowed, the cursor goes to the first match, for Enter to open it;
         // no longer narrowed, it stays on the item it was on.

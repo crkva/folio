@@ -48,7 +48,6 @@ QtObject {
         view.forceLayout()
         const maxOffset = Math.max(0, view.contentHeight - view.height)
         view.contentY = view.originY + Math.max(0, Math.min(offset, maxOffset))
-        view.forceLayout()
     }
 
     // The item the cursor is on. Rows coming or going above it (a folder
