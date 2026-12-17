@@ -3114,7 +3114,28 @@ private slots:
 
         const QString cancelled = dir.filePath("cancelled.3mf");
         writeThreeMf(cancelled, {{"_rels/.rels", threeMfRels("/cover.png")}, {"cover.png", cover}});
-        QVERIFY(thumbnails.load(cancelled, "model/3mf", 128, [] { return true; }).isNull());
+        const QString pidFile = dir.filePath("bsdtar.pid");
+        const QString hangTar = dir.filePath("bsdtar");
+        write(hangTar, "#!/bin/sh\n/bin/sleep 10 &\nprintf '%s\\n' \"$!\" > \"$FOLIO_TEST_ARCHIVE_PID\"\nwait\n");
+        QVERIFY(QFile::setPermissions(hangTar, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto restorePath = pathAt(dir.path());
+        const auto pidEnv = envGuard("FOLIO_TEST_ARCHIVE_PID", pidFile);
+        pid_t child = 0;
+        const auto cleanup = qScopeGuard([&] {
+            if (child > 0 && !ended(child))
+                ::kill(child, SIGKILL);
+        });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        const QImage stopped = thumbnails.load(cancelled, "model/3mf", 128, [&] {
+            if (!child)
+                child = contents(pidFile).trimmed().toInt();
+            return child > 0;
+        });
+        QVERIFY(child > 0);
+        QVERIFY2(elapsed.elapsed() < 2000, "Cancellation waited for the archive watchdog");
+        QTRY_VERIFY_WITH_TIMEOUT(ended(child), 1000);
+        QVERIFY(stopped.isNull());
         QVERIFY(!failure(cancelled));
     }
 
