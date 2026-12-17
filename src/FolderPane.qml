@@ -502,6 +502,7 @@ FocusScope {
         // updates don't keep putting it off.
         Timer {
             id: slowWork
+            objectName: "slowWork"
             interval: 1000
             readonly property string working: backend.busy || fileOps.busy
             property bool shown: false

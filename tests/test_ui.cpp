@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <sys/stat.h>
 
 class UiTests : public FolioTestBase {
@@ -8311,6 +8312,12 @@ private slots:
 
         QSignalSpy noticeSpy(fileOps, &FileOps::notice);
 
+        // Defer progress until the queued row has had its turn beneath Dismiss.
+        auto *slowWork = f.pane->findChild<QObject *>(QStringLiteral("slowWork"));
+        QVERIFY(slowWork);
+        const auto progressInterval = slowWork->property("interval");
+        QVERIFY(slowWork->setProperty("interval", std::numeric_limits<int>::max()));
+
         // Start a real copy that copies a.txt and then waits on the FIFO pipe.
         fileOps->copy({src + "/a.txt", src + "/pipe"});
         fileOps->paste(dst);
@@ -8339,6 +8346,7 @@ private slots:
         QTRY_VERIFY(dequeueBtn->isEnabled());
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, buttonCenter(dequeueBtn));
         QCOMPARE(fileOps->queued(), 0);
+        QVERIFY(slowWork->setProperty("interval", progressInterval));
 
         // Wait for slowWork (1s) to show the progress banner with Cancel.
         QQuickItem *cancelBtn = nullptr;
