@@ -570,12 +570,10 @@ FocusScope {
                 Behavior on width { enabled: progressWash.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
             }
 
-            // Dismissing a message reveals Cancel in the same right-edge spot
-            // when file work is still running: ignore clicks on Cancel for the
-            // double-click window so a double-click or stray second click on
-            // Dismiss doesn't stop the work.
+            // Cancel or a queue removal button can take Dismiss's place.
+            // Ignore a second click there during the double-click interval.
             Timer {
-                id: cancelGuard
+                id: dismissGuard
                 interval: Math.max(400, Qt.styleHints.mouseDoubleClickInterval)
             }
 
@@ -597,7 +595,8 @@ FocusScope {
                 // the work stops.
                 PlainButton {
                     visible: statusBanner.showingFileWork
-                    enabled: !cancelGuard.running
+                    enabled: !dismissGuard.running
+                    opacity: enabled ? 1 : 0.5
                     focusPolicy: Qt.NoFocus
                     implicitHeight: Math.max(Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
                     text: qsTr("Cancel")
@@ -608,8 +607,8 @@ FocusScope {
                     glyph: "close"
                     text: qsTr("Dismiss")
                     onClicked: {
-                        if (fileOps.busy.length > 0)
-                            cancelGuard.restart()
+                        if (fileOps.busy.length > 0 || slowWork.queued > 0)
+                            dismissGuard.restart()
                         backend.dismissMessage()
                     }
                 }
@@ -712,6 +711,7 @@ FocusScope {
                         implicitWidth: Math.round(28 * theme.textScale)
                         implicitHeight: Math.round(28 * theme.textScale)
                         text: qsTr("Take out of the queue")
+                        enabled: !dismissGuard.running
                         onClicked: fileOps.dequeue(queuedRow.index)
                     }
                 }

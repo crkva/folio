@@ -8317,6 +8317,29 @@ private slots:
         QTRY_VERIFY(!fileOps->busy().isEmpty());
         QTRY_VERIFY(QFile::exists(dst + "/a.txt"));
 
+        // Before the progress banner appears, a queued row can slide into
+        // the space left by the dismissed error.
+        fileOps->paste(dst2);
+        QCOMPARE(fileOps->queued(), 1);
+        fileOps->extract({archive});
+        QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
+        QQuickItem *dismissBtn = nullptr;
+        QTRY_VERIFY((dismissBtn = findBannerButton(QStringLiteral("Dismiss"))) != nullptr && dismissBtn->x() > 0);
+        auto buttonCenter = [](QQuickItem *button) {
+            return button->mapToScene(button->boundingRect().center()).toPoint();
+        };
+        const QPoint queueDismissPt = buttonCenter(dismissBtn);
+        QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, queueDismissPt);
+        QTRY_VERIFY(f.backend->message().isEmpty());
+        QQuickItem *dequeueBtn = nullptr;
+        QTRY_VERIFY((dequeueBtn = findBannerButton(QStringLiteral("Take out of the queue"))) != nullptr
+                    && dequeueBtn->mapRectToScene(dequeueBtn->boundingRect()).contains(queueDismissPt));
+        QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, queueDismissPt);
+        QCOMPARE(fileOps->queued(), 1);
+        QTRY_VERIFY(dequeueBtn->isEnabled());
+        QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, buttonCenter(dequeueBtn));
+        QCOMPARE(fileOps->queued(), 0);
+
         // Wait for slowWork (1s) to show the progress banner with Cancel.
         QQuickItem *cancelBtn = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT((cancelBtn = findBannerButton(QStringLiteral("Cancel"))) != nullptr, 3000);
@@ -8325,11 +8348,11 @@ private slots:
         // Attempt an extract in the same pane: refused with the busy error banner.
         fileOps->extract({archive});
         QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
-        QQuickItem *dismissBtn = nullptr;
         QTRY_VERIFY((dismissBtn = findBannerButton(QStringLiteral("Dismiss"))) != nullptr && dismissBtn->x() > 0);
         QVERIFY(!findBannerButton(QStringLiteral("Cancel")));
-
-        const QPoint dismissPt = dismissBtn->mapToScene(QPointF(dismissBtn->width() / 2, dismissBtn->height() / 2)).toPoint();
+        // The progress row's bottom margin changes when the error takes over.
+        QTest::qWait(50);
+        const QPoint dismissPt = buttonCenter(dismissBtn);
 
         // 1. Single click (press + release) on Dismiss (X) clears the error and restores
         //    the progress banner without cancelling the active transfer.
@@ -8360,10 +8383,11 @@ private slots:
         QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
         QTRY_VERIFY((dismissBtn = findBannerButton(QStringLiteral("Dismiss"))) != nullptr && dismissBtn->x() > 0);
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, dismissPt);
-        QTest::qWait(50);
-        QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, dismissPt);
         QTRY_VERIFY(f.backend->message().isEmpty());
-        QTRY_VERIFY((cancelBtn = findBannerButton(QStringLiteral("Cancel"))) != nullptr);
+        QTRY_VERIFY((cancelBtn = findBannerButton(QStringLiteral("Cancel"))) != nullptr
+                    && cancelBtn->mapRectToScene(cancelBtn->boundingRect()).contains(dismissPt));
+        QVERIFY(!cancelBtn->isEnabled());
+        QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, dismissPt);
         QTest::qWait(250);
         QVERIFY2(!fileOps->busy().isEmpty(), "Rapid second click at Dismiss spot cancelled the running transfer");
         QCOMPARE(noticeSpy.count(), 0);
@@ -8371,7 +8395,7 @@ private slots:
         // 4. Once the brief post-dismiss guard elapses, an explicit click on
         //    Cancel stops the running transfer as expected.
         QTRY_VERIFY_WITH_TIMEOUT(cancelBtn->isEnabled(), 1500);
-        const QPoint cancelPt = cancelBtn->mapToScene(QPointF(cancelBtn->width() / 2, cancelBtn->height() / 2)).toPoint();
+        const QPoint cancelPt = buttonCenter(cancelBtn);
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, cancelPt);
         QTRY_VERIFY_WITH_TIMEOUT(fileOps->busy().isEmpty(), 3000);
         QCOMPARE(noticeSpy.count(), 1);
@@ -8386,7 +8410,7 @@ private slots:
         QTRY_VERIFY(QFile::exists(dst2 + "/a.txt"));
         QTRY_VERIFY_WITH_TIMEOUT((cancelBtn = findBannerButton(QStringLiteral("Cancel"))) != nullptr, 3000);
         QVERIFY(cancelBtn->isEnabled());
-        const QPoint directCancelPt = cancelBtn->mapToScene(QPointF(cancelBtn->width() / 2, cancelBtn->height() / 2)).toPoint();
+        const QPoint directCancelPt = buttonCenter(cancelBtn);
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, directCancelPt);
         QTRY_VERIFY_WITH_TIMEOUT(fileOps->busy().isEmpty(), 3000);
         QCOMPARE(noticeSpy.count(), 1);
