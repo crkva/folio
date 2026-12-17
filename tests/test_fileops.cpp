@@ -5966,10 +5966,13 @@ private slots:
         QCOMPARE(second->folder()->rowCount(), 3);
         QVERIFY(second->folder()->loading());
         QCOMPARE(second->folder()->selectedPaths(), QStringList{});
-        QTRY_VERIFY(!second->folder()->loading());
-        QCOMPARE(second->folder()->rowCount(), 4);
         QQuickItem *secondPane = paneFor(second);
         QVERIFY(secondPane);
+        // Switching views while waiting must not select a row from the cache.
+        QVERIFY(secondPane->setProperty("viewMode", QStringLiteral("list")));
+        QCOMPARE(second->folder()->selectedPaths(), QStringList{});
+        QTRY_VERIFY(!second->folder()->loading());
+        QCOMPARE(second->folder()->rowCount(), 4);
         QCOMPARE(second->folder()->selectedPaths(), QStringList{dir.filePath("zulu-new.txt")});
         QCOMPARE(secondPane->property("current").toMap().value("name").toString(), QString("zulu-new.txt"));
         QCOMPARE(second->takeSelection(), QString());

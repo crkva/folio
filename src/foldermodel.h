@@ -27,8 +27,6 @@ class FolderModel : public QAbstractListModel, public QQmlParserStatus {
     Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
-    // True while showing a remembered listing before its background re-read lands.
-    Q_PROPERTY(bool cached READ cached NOTIFY cachedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY showHiddenChanged)
     Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
@@ -97,7 +95,6 @@ public:
     QString path() const { return m_path; }
     int count() const { return m_entries.size(); }
     bool loading() const { return m_loading; }
-    bool cached() const { return m_cached; }
     QString error() const { return m_error; }
     bool showHidden() const { return m_showHidden; }
     void setShowHidden(bool show);
@@ -246,7 +243,6 @@ signals:
     void pathChanged();
     void countChanged();
     void loadingChanged();
-    void cachedChanged();
     void errorChanged();
     void showHiddenChanged();
     void sortModeChanged();
@@ -256,7 +252,8 @@ signals:
     void itemsChanged();
     void filterChanged();
     void selectionChanged();
-    void loaded();
+    // A remembered listing can arrive before its background re-read.
+    void loaded(bool fromCache);
     void expandableChanged();
     // A folder opened in place couldn't be read (or read again), and was
     // closed: `message` says which, and why.
@@ -264,7 +261,6 @@ signals:
 
 private:
     void setLoading(bool loading);
-    void setCached(bool cached);
     void loadPath();
     // A search of the folder and below, its matches shown as they're found.
     void searchHere(quint64 generation);
@@ -301,7 +297,6 @@ private:
     void pruneSelection();
     void emitRowsChanged(QVector<int> rows, int role);
     bool m_loading = false;
-    bool m_cached = false;
     bool m_parsing = false;
     QString m_error;
     bool m_showHidden = false;
