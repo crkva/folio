@@ -6471,6 +6471,26 @@ private slots:
             QVERIFY(steps.isEmpty());
             QCOMPARE(contents(to.filePath("unreadable.txt")), QByteArray("precious-old"));
             QVERIFY(!hasStagingDirs(to.path()));
+
+            // The drive cannot restore a directory without an atomic no-replace rename.
+            // Keep the original in staging rather than risk overwriting another arrival.
+            const QString folderTarget = to.filePath("unreadable-folder");
+            const QString unreadableSource = from.filePath("unreadable-folder");
+            write(unreadableSource, "unreadable");
+            QVERIFY(QFile::setPermissions(unreadableSource, QFile::Permissions()));
+            QVERIFY(QDir().mkpath(folderTarget));
+            write(folderTarget + "/original.txt", "precious-folder");
+            error.clear();
+            QVERIFY(FileOps::transfer({unreadableSource}, to.path(), FileOps::Copy, &error,
+                                      {{unreadableSource, FileOps::Replace}}, nullptr, &steps, &permanent, true)
+                        .isEmpty());
+            const QStringList kept = QDir(to.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden);
+            QCOMPARE(kept.size(), 1);
+            const QString keptFolder = to.filePath(kept.first() + "/unreadable-folder");
+            QCOMPARE(contents(keptFolder + "/original.txt"), QByteArray("precious-folder"));
+            QVERIFY(error.contains(keptFolder));
+            QVERIFY(!QFileInfo::exists(folderTarget));
+            QVERIFY(QDir(to.filePath(kept.first())).removeRecursively());
         }
 
         // 7. Cancelling a file copy mid-flight NEVER deletes or loses the target.

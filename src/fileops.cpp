@@ -662,9 +662,8 @@ static bool sameAsLeft(const FileOps::Step &step, const QString &path) {
 // Puts `from` at `to`, first sending what's there to the trash when
 // replacing it (or staging it aside to delete permanently once the
 // replacement finishes, when `allowPermanentReplace` was confirmed on a drive
-// with no trash). When the replacement doesn't finish, what was there is put
-// back if `to` is free, or kept on disk in its staging folder so nothing is
-// ever lost.
+// with no trash). A failed replacement puts the original back only if that
+// won't overwrite anything. Otherwise, it reports where the original is kept.
 static bool putReplacing(const QString &from, const QString &to, bool move, bool replacing, QString *error,
                          FileOps::Job *job, QList<FileOps::Step> *steps, bool *made = nullptr, bool measured = true,
                          bool *replacedPermanently = nullptr, bool allowPermanentReplace = false) {
@@ -726,8 +725,7 @@ static bool putReplacing(const QString &from, const QString &to, bool move, bool
         if (finished) {
             if (replacedPermanently)
                 *replacedPermanently = true;
-        } else if (taken(to)
-                   || ::rename(QFile::encodeName(staged).constData(), QFile::encodeName(to).constData()) != 0) {
+        } else if (!renameNoReplace(staged, to)) {
             // Never erase the staged original when the replacement didn't
             // finish: keep it on disk and tell the user where it is.
             staging->setAutoRemove(false);
