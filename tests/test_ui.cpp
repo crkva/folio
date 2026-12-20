@@ -8175,10 +8175,16 @@ private slots:
         auto *fileOps = pane->property("paneFileOps").value<FileOps *>();
         QVERIFY(fileOps);
 
-        // Press Delete on a.txt: must ask before permanently deleting, focus
-        // Cancel (erasing=true) so a reflexive Return cancels safely.
+        // A trash failure arriving while Help is open must wait until the warning can be shown.
         QTRY_COMPARE(pane->property("current").toMap().value("name").toString(), QString("a.txt"));
-        QTest::keyClick(window, Qt::Key_Delete);
+        window->setProperty("helpVisible", true);
+        emit fileOps->trashUnsupported({home.filePath("a.txt")});
+        QCoreApplication::processEvents();
+        QVERIFY(!pane->property("asking").toBool());
+        QVERIFY(QFile::exists(home.filePath("a.txt")));
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("helpVisible").toBool());
         QQuickItem *confirmDialog = nullptr;
         QTRY_VERIFY((confirmDialog = [&]() -> QQuickItem * {
             for (QQuickItem *item : pane->findChildren<QQuickItem *>())
@@ -8195,7 +8201,7 @@ private slots:
         QTRY_VERIFY(!confirmDialog->isVisible());
         QVERIFY(QFile::exists(home.filePath("a.txt")));
 
-        // Delete again, Tab to the destructive Delete button, and Return -> deletes a.txt.
+        // Delete from the file view, then choose the destructive button explicitly.
         QTest::keyClick(window, Qt::Key_Delete);
         QTRY_VERIFY(confirmDialog->isVisible());
         QTest::keyClick(window, Qt::Key_Tab);

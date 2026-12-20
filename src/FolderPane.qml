@@ -80,29 +80,23 @@ FocusScope {
     // Whether a modal dialog or the shortcuts overlay covers the pane.
     readonly property bool modalOpen: asking || (!!host && (!!host.helpVisible || !!host.chooserAsking))
     readonly property bool typing: modalOpen || pathBar.editing || pathBar.searchFocused || (!!host && !!host.chooserTyping)
-    // Items whose drive lacks trash support that arrived while another dialog
-    // was open: shown as a permanent-delete confirmation once it closes.
+    // Trash failures wait until the warning can be shown above the file view.
     property var pendingPermanentDelete: []
     // Whether one of the pane's dialogs is up, waiting on an answer.
     readonly property bool asking: (!!dialogLoader.item && dialogLoader.item.visible)
                                 || !!fileOps.clash.name
                                 || backend.mounter.asking
-    onAskingChanged: {
-        if (asking)
+    onAskingChanged: if (!asking && pendingPermanentDelete.length === 0) focusView()
+    onModalOpenChanged: {
+        if (!modalOpen && pendingPermanentDelete.length > 0)
+            Qt.callLater(showPendingPermanentDelete)
+    }
+    function showPendingPermanentDelete() {
+        if (modalOpen || pendingPermanentDelete.length === 0)
             return
-        if (pendingPermanentDelete.length > 0) {
-            const paths = pendingPermanentDelete
-            pendingPermanentDelete = []
-            Qt.callLater(() => {
-                if (pane.asking) {
-                    pane.pendingPermanentDelete = paths.concat(pane.pendingPermanentDelete)
-                    return
-                }
-                pane.confirmDelete(paths, true)
-            })
-            return
-        }
-        focusView()
+        const paths = pendingPermanentDelete
+        pendingPermanentDelete = []
+        confirmDelete(paths, true)
     }
     function showFileMenu(item, folder, anchor, at, openedWithShift) {
         fileMenuLoader.active = true
@@ -411,11 +405,8 @@ FocusScope {
         }
         function onFailed(message) { backend.showMessage(message) }
         function onTrashUnsupported(paths) {
-            if (pane.asking) {
-                pane.pendingPermanentDelete = pane.pendingPermanentDelete.concat(paths)
-                return
-            }
-            pane.confirmDelete(paths, true)
+            pane.pendingPermanentDelete = pane.pendingPermanentDelete.concat(paths)
+            pane.showPendingPermanentDelete()
         }
         function onNotice(notice) { backend.showNotice(notice) }
         // Work asked for takes the last problem's place in the banner: a
