@@ -689,10 +689,20 @@ static bool putReplacing(const QString &from, const QString &to, bool move, bool
                 return false;
             }
             staged = staging->filePath(targetInfo.fileName());
-            if (::rename(QFile::encodeName(to).constData(), QFile::encodeName(staged).constData()) != 0) {
+            const QByteArray targetPath = QFile::encodeName(to), stagedPath = QFile::encodeName(staged);
+            if (::rename(targetPath.constData(), stagedPath.constData()) != 0) {
                 const int err = errno;
                 *error = QObject::tr("Couldn't replace %1: %2")
                              .arg(targetInfo.fileName(), QString::fromLocal8Bit(strerror(err)));
+                return false;
+            }
+            // Some GVfs MTP mounts report a successful rename while leaving both paths occupied.
+            struct stat item;
+            if (::lstat(targetPath.constData(), &item) == 0 || errno != ENOENT
+                || ::lstat(stagedPath.constData(), &item) != 0) {
+                staging->setAutoRemove(false);
+                *error = QObject::tr("Couldn't confirm that %1 was moved aside. Check %2 for the staged item.")
+                             .arg(targetInfo.fileName(), staging->path());
                 return false;
             }
         }

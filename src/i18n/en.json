@@ -125,6 +125,7 @@
   "Couldn't burn %1 to %2. %3": "Couldn't burn %1 to %2. %3",
   "Couldn't clear Recents.": "Couldn't clear Recents.",
   "Couldn't compress: %1": "Couldn't compress: %1",
+  "Couldn't confirm that %1 was moved aside. Check %2 for the staged item.": "Couldn't confirm that %1 was moved aside. Check %2 for the staged item.",
   "Couldn't connect to %1: %2": "Couldn't connect to %1: %2",
   "Couldn't copy %1.": "Couldn't copy %1.",
   "Couldn't copy the link %1.": "Couldn't copy the link %1.",
