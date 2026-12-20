@@ -393,6 +393,7 @@
     "one": "Replace %Ln file?",
     "other": "Replace %Ln files?"
   },
+  "Replaced %1, but couldn't remove everything in %2.": "Replaced %1, but couldn't remove everything in %2.",
   "Replacing deletes the one there now permanently, as this drive has no trash.": "Replacing deletes the one there now permanently, as this drive has no trash.",
   "Replacing moves the one there now to the trash.": "Replacing moves the one there now to the trash.",
   "Restore": "Restore",

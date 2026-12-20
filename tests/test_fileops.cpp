@@ -6336,6 +6336,97 @@ private slots:
         }
     }
 
+    void extractReplaceAllRequiresPermanentWarning()
+    {
+        QTemporaryDir source, remote;
+        const auto local = elsewhere();
+        if (!local || !gioDeniesTrash(remote.path()) || QStandardPaths::findExecutable("bsdtar").isEmpty())
+            QSKIP("Needs bsdtar and a second drive without trash.");
+        const auto restoreData = dataHomeAt(local->path());
+        write(source.filePath("a.txt"), "new-a");
+        write(source.filePath("b.txt"), "new-b");
+        pack(local->filePath("one.zip"), source.path(), {"a.txt"});
+        pack(remote.filePath("two.zip"), source.path(), {"b.txt"});
+        write(local->filePath("a.txt"), "old-a");
+        write(remote.filePath("b.txt"), "old-b");
+
+        FileOps ops;
+        QSignalSpy clash(&ops, &FileOps::clashChanged), failed(&ops, &FileOps::failed);
+        ops.extract({local->filePath("one.zip"), remote.filePath("two.zip")});
+        QVERIFY(clash.wait(5000));
+        QCOMPARE(ops.clash().value("name").toString(), QString("a.txt"));
+        QCOMPARE(ops.clash().value("canTrash").toBool(), true);
+        QCOMPARE(ops.clash().value("others").toInt(), 1);
+        ops.answerClash("replace", true);
+        QTRY_VERIFY(ops.busy().isEmpty());
+        QCOMPARE(contents(local->filePath("a.txt")), QByteArray("new-a"));
+        QCOMPARE(contents(remote.filePath("b.txt")), QByteArray("old-b"));
+        QCOMPARE(failed.count(), 1);
+    }
+
+    void replacementReportsIncompleteCleanup()
+    {
+        if (geteuid() == 0)
+            QSKIP("Root can remove files in read-only folders.");
+        QTemporaryDir from, to;
+        QVERIFY(from.isValid() && to.isValid());
+        FileOps::forgetHistory();
+        FileOps::drivesRefuseTrash = true;
+        const auto reset = qScopeGuard([] { FileOps::drivesRefuseTrash = false; });
+        write(from.filePath("x"), "incoming");
+        QVERIFY(QDir(to.path()).mkpath("x/ro"));
+        write(to.filePath("x/ro/keep.txt"), "old");
+        QCOMPARE(::chmod(QFile::encodeName(to.filePath("x/ro")).constData(), 0555), 0);
+
+        FileOps ops;
+        QSignalSpy failed(&ops, &FileOps::failed);
+        ops.copy({from.filePath("x")});
+        ops.paste(to.path());
+        ops.answerClash("replace", false);
+        QTRY_VERIFY(ops.busy().isEmpty());
+        const auto dirs = QDir(to.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden);
+        QCOMPARE(dirs.size(), 1);
+        const QString kept = to.filePath(dirs.first());
+        QCOMPARE(::chmod(QFile::encodeName(kept + "/x/ro").constData(), 0700), 0);
+        QCOMPARE(contents(kept + "/x/ro/keep.txt"), QByteArray("old"));
+        QCOMPARE(contents(to.filePath("x")), QByteArray("incoming"));
+        QCOMPARE(ops.undoName(), QString());
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(failed.first().first().toString().contains(kept));
+    }
+
+    void stagingMustFreeDestination()
+    {
+        QTemporaryDir from, to;
+        QVERIFY(from.isValid() && to.isValid());
+        FileOps::drivesRefuseTrash = true;
+        FileOps::stagingLeavesOriginal = true;
+        const auto reset = qScopeGuard([] {
+            FileOps::drivesRefuseTrash = false;
+            FileOps::stagingLeavesOriginal = false;
+        });
+        const QString source = from.filePath("staging-probe.txt");
+        const QString target = to.filePath("staging-probe.txt");
+        write(source, "incoming");
+        write(target, "original");
+
+        QString error;
+        QList<FileOps::Step> steps;
+        bool permanent = false;
+        QVERIFY(FileOps::transfer({source}, to.path(), FileOps::Copy, &error,
+                                  {{source, FileOps::Replace}}, nullptr, &steps, &permanent, true)
+                    .isEmpty());
+        QCOMPARE(contents(target), QByteArray("original"));
+        QCOMPARE(contents(source), QByteArray("incoming"));
+        QVERIFY(steps.isEmpty());
+        QVERIFY(!permanent);
+        const QStringList staging = QDir(to.path()).entryList({".replacing-*"}, QDir::Dirs | QDir::Hidden);
+        QCOMPARE(staging.size(), 1);
+        QCOMPARE(contents(to.filePath(staging.first() + "/staging-probe.txt")), QByteArray("original"));
+        QCOMPARE(error, QString("Couldn't confirm that staging-probe.txt was moved aside. Check %1 for the staged item.")
+                            .arg(to.filePath(staging.first())));
+    }
+
     void replaceAndMergeFallBackSafelyWhenDriveHasNoTrash()
     {
         QTemporaryDir data, from, to;

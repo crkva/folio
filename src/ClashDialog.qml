@@ -2,11 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Asks what to do when a name is already taken where files are going,
-// before anything is copied or moved: replace what's there (it goes to the
-// trash, so undo can bring it back), merge a folder into the folder, skip
-// it, or keep both, the new one under a "(copy)" name. Keep Both is the
-// default; Escape or a click outside cancels the whole operation.
+// Replace and Merge send displaced items to the trash when possible.
+// On a drive without trash, warn that replacement is permanent and mark
+// the action in red. Keep Both is always the default. Escape or a click
+// outside cancels the whole operation.
 FolioDialog {
     id: dialog
 
@@ -16,6 +15,7 @@ FolioDialog {
     readonly property int others: clash.others || 0
 
     title: qsTr("“%1” already exists in %2.").arg(clash.name || "").arg(clash.folder || "")
+    edge: canTrash ? theme.accent : theme.red
     visible: !!clash.name
     onScrimClicked: fileOps.dropClash()
     // Each clash starts on Keep Both; "for the others" is asked afresh for
@@ -58,6 +58,7 @@ FolioDialog {
     actions: [
         PlainButton {
             id: replace
+            destructive: !dialog.canTrash
             width: Math.min(implicitWidth, dialog.actionsWidth)
             text: dialog.merge ? qsTr("Merge") : qsTr("Replace")
             onClicked: dialog.answer("replace")

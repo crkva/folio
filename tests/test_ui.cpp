@@ -4230,6 +4230,7 @@ private slots:
     void lazyClashDialogFocusesAndHandlesKeyboard()
     {
         QTemporaryDir from, to;
+        const auto restoreData = dataHomeAt(slotConfig->path());
         write(from.filePath("a.txt"), "new-a");
         write(from.filePath("b.txt"), "new-b");
         write(to.filePath("a.txt"), "old-a");
@@ -4256,20 +4257,29 @@ private slots:
             return host.window->activeFocusItem() ? host.window->activeFocusItem()->property("text").toString() : QString();
         };
 
-        // First open: Keep Both is focused immediately and Escape cancels without clicking.
+        // A permanent replacement is destructive, but Keep Both still has focus.
+        FileOps::drivesRefuseTrash = true;
+        const auto resetTrash = qScopeGuard([] { FileOps::drivesRefuseTrash = false; });
         triggerClash();
         auto *dialog = host.loader->property("item").value<QQuickItem *>();
         QVERIFY(dialog);
+        QCOMPARE(dialog->property("edge").value<QColor>(), theme.red());
+        const auto items = dialog->findChildren<QQuickItem *>();
+        QVERIFY(std::any_of(items.begin(), items.end(), [](QQuickItem *item) {
+            return item->property("text").toString() == "Replace" && item->property("destructive").toBool();
+        }));
         QVERIFY(dialog->hasActiveFocus());
         QCOMPARE(focusedText(), QStringLiteral("Keep Both"));
         QTest::keyClick(host.window, Qt::Key_Escape);
         QTRY_VERIFY(fileOps.clash().isEmpty());
         QTRY_VERIFY(host.fallback->hasActiveFocus());
 
-        // Subsequent open: Tab / Shift+Tab stay inside the dialog and Return answers each clash.
+        // A recoverable replacement uses the usual accent.
+        FileOps::drivesRefuseTrash = false;
         triggerClash();
         dialog = host.loader->property("item").value<QQuickItem *>();
         QVERIFY(dialog);
+        QCOMPARE(dialog->property("edge").value<QColor>(), theme.accent());
         QVERIFY(dialog->hasActiveFocus());
         QCOMPARE(focusedText(), QStringLiteral("Keep Both"));
 

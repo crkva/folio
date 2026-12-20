@@ -253,6 +253,8 @@ public:
     // Has every trash fail as on a drive with no trash support (such as
     // GVfs SFTP or network mounts), for tests.
     static inline bool drivesRefuseTrash = false;
+    // Simulate a GVfs MTP rename that leaves both paths occupied, for tests.
+    static inline bool stagingLeavesOriginal = false;
     static QMimeData *mimeDataFor(const QStringList &paths, bool cut);
     // The paths on the clipboard and whether they were cut.
     static QStringList pathsFrom(const QMimeData *data, bool *cut);

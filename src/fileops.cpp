@@ -690,7 +690,8 @@ static bool putReplacing(const QString &from, const QString &to, bool move, bool
             }
             staged = staging->filePath(targetInfo.fileName());
             const QByteArray targetPath = QFile::encodeName(to), stagedPath = QFile::encodeName(staged);
-            if (::rename(targetPath.constData(), stagedPath.constData()) != 0) {
+            const auto moveAside = FileOps::stagingLeavesOriginal ? ::link : ::rename;
+            if (moveAside(targetPath.constData(), stagedPath.constData()) != 0) {
                 const int err = errno;
                 *error = QObject::tr("Couldn't replace %1: %2")
                              .arg(targetInfo.fileName(), QString::fromLocal8Bit(strerror(err)));
@@ -735,6 +736,14 @@ static bool putReplacing(const QString &from, const QString &to, bool move, bool
         if (finished) {
             if (replacedPermanently)
                 *replacedPermanently = true;
+            // The replacement is already in place. Cleanup may have removed
+            // only part of the old folder, so don't roll back or retry it.
+            staging->setAutoRemove(false);
+            if (!QDir(staging->path()).removeRecursively()) {
+                *error = QObject::tr("Replaced %1, but couldn't remove everything in %2.")
+                             .arg(QFileInfo(to).fileName(), staging->path());
+                return false;
+            }
         } else if (!renameNoReplace(staged, to)) {
             // Never erase the staged original when the replacement didn't
             // finish: keep it on disk and tell the user where it is.
