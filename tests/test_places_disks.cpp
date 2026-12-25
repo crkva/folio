@@ -1148,7 +1148,10 @@ private slots:
         QCOMPARE(rows.first().toMap().value("path").toString(), root);
         QCOMPARE(rows.first().toMap().value("release").toString(), QString("unmount"));
         objects[path]["Block"]["ReadOnly"] = false;
-        QVERIFY(Disks::parse(objects).isEmpty());
+        disks = Disks::parse(objects);
+        QVERIFY(disks.isEmpty());
+        // ISO9660 is mounted read-only even when its backing loop is writable.
+        QVERIFY(Places::mountsForDisks(disks, {{root, "/dev/loop7", "iso9660", ""}}).isEmpty());
         objects[path]["Block"]["ReadOnly"] = true;
         objects[path]["Block"]["IdType"] = "squashfs";
         QVERIFY(Disks::parse(objects).isEmpty());

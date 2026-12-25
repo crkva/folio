@@ -721,6 +721,9 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
     std::sort(extra.begin(), extra.end(),
               [](const Mount &a, const Mount &b) { return a.root.size() < b.root.size(); });
     for (Mount mount : extra) {
+        // Only UDisks confirms that the loop itself is read-only, not just its filesystem.
+        if (mount.device.startsWith("/dev/loop"))
+            continue;
         const QString root = QDir::cleanPath(mount.root);
         mount.root = root;
         const auto top = byRoot.constFind(root);
