@@ -116,7 +116,6 @@ Rectangle {
             Timer {
                 id: holdTimer
                 interval: 60
-                onTriggered: big.holdingOld = false
             }
             Connections {
                 target: pane
@@ -175,7 +174,6 @@ Rectangle {
                 readonly property url targetSource: ready ? wantedSource : ""
                 property url activeTarget: ""
                 property int shownSlot: 0
-                property bool holdingOld: false
                 readonly property Image frontImage: shownSlot === 0 ? slot0 : slot1
                 readonly property Image backImage: shownSlot === 0 ? slot1 : slot0
                 readonly property bool showing: slot0.visible || slot1.visible
@@ -184,50 +182,31 @@ Rectangle {
                     && ((frontImage.source == targetSource && frontImage.status === Image.Error)
                         || (backImage.source == targetSource && backImage.status === Image.Error))
 
-                function clearHold() {
-                    holdTimer.stop()
-                    holdingOld = false
-                }
-
                 function syncTarget() {
-                    if (!shown) {
-                        clearHold()
+                    if (!shown || targetSource == "") {
+                        holdTimer.stop()
                         activeTarget = ""
-                        slot0.source = ""
-                        slot1.source = ""
+                        if (!shown) {
+                            slot0.source = ""
+                            slot1.source = ""
+                        }
                         return
                     }
-                    if (targetSource == "") {
-                        clearHold()
-                        activeTarget = ""
-                        return
-                    }
-                    if (frontImage.source == targetSource && frontImage.status === Image.Ready) {
+                    const frontReady = frontImage.source == targetSource && frontImage.status === Image.Ready
+                    const backReady = backImage.source == targetSource && backImage.status === Image.Ready
+                    if (frontReady || backReady || (backImage.source == targetSource && backImage.status === Image.Error)) {
                         activeTarget = targetSource
-                        clearHold()
+                        if (!frontReady && backReady)
+                            shownSlot = 1 - shownSlot
+                        holdTimer.stop()
                         return
                     }
-                    if (backImage.source == targetSource && backImage.status === Image.Ready) {
-                        activeTarget = targetSource
-                        shownSlot = 1 - shownSlot
-                        clearHold()
-                        return
-                    }
-                    if (backImage.source == targetSource && backImage.status === Image.Error) {
-                        activeTarget = targetSource
-                        clearHold()
-                        return
-                    }
-                    // Hold the previous image only across a direct transition
-                    // from an active preview.
-                    holdingOld = activeTarget != ""
-                        && frontImage.source == activeTarget
-                        && frontImage.status === Image.Ready
-                    activeTarget = targetSource
-                    if (holdingOld)
+                    // Only hold a picture that was still showing when the target changed.
+                    if (activeTarget != "" && frontImage.source == activeTarget && frontImage.status === Image.Ready)
                         holdTimer.restart()
                     else
                         holdTimer.stop()
+                    activeTarget = targetSource
                     backImage.source = targetSource
                 }
                 Component.onCompleted: syncTarget()
@@ -240,15 +219,13 @@ Rectangle {
                     asynchronous: true
                     fillMode: Image.PreserveAspectFit
                     visible: big.shown && big.ready && big.shownSlot === slot && status === Image.Ready
-                             && (source == big.activeTarget || big.holdingOld)
+                             && (source == big.activeTarget || holdTimer.running)
                     onStatusChanged: {
                         if (big.shownSlot !== slot && source == big.targetSource && source == big.activeTarget) {
-                            if (status === Image.Ready) {
+                            if (status === Image.Ready)
                                 big.shownSlot = slot
-                                big.clearHold()
-                            } else if (status === Image.Error) {
-                                big.clearHold()
-                            }
+                            if (status === Image.Ready || status === Image.Error)
+                                holdTimer.stop()
                         }
                     }
                 }
