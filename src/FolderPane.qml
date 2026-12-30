@@ -409,7 +409,8 @@ FocusScope {
     Connections {
         target: backend.folder
         function onModelAboutToBeReset() {
-            pane.savedScrollY = view.item ? view.item.scrollY() : -1
+            const list = view.scrollView
+            pane.savedScrollY = list ? list.contentY - list.originY : -1
         }
         // Narrowed, the cursor goes to the first match, for Enter to open it;
         // no longer narrowed, it stays on the item it was on.
@@ -459,8 +460,11 @@ FocusScope {
             // Going up or back names the folder just left, whether or not it
             // had loaded; anything else pending was picked.
             const arrived = pending ? leftBehind : !same
-            if (sameView && scrollY >= 0 && !arrived)
-                view.item.restoreScroll(scrollY)
+            const list = view.scrollView
+            if (sameView && scrollY >= 0 && !arrived && list.count > 0 && list.height > 0) {
+                list.forceLayout()
+                list.contentY = list.originY + Math.max(0, Math.min(scrollY, list.contentHeight - list.height))
+            }
             if (pending || !same)
                 pane.cursorLetGo = false
             if ((answersHere || leaveUnselected) && arrived) {
@@ -779,6 +783,7 @@ FocusScope {
         // at cold start.
         Loader {
             id: view
+            readonly property var scrollView: item?.currentList ?? item
             enabled: !pane.asking
             Layout.fillWidth: true
             Layout.fillHeight: true
