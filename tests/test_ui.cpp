@@ -8268,12 +8268,16 @@ private slots:
         QTRY_VERIFY(!backBtn->property("pointerHovered").toBool());
     }
 
-    // Dismissing a transient error banner (such as an extract refused while a
-    // copy is running) by clicking or double-clicking X must keep the active
-    // transfer running, while an explicit Cancel click on the active progress
-    // banner still stops it.
-    void dismissingErrorDuringActiveTransferWithClickOrDoubleClickKeepsTransferRunning()
+    void dismissingErrorKeepsTransferRunning_data()
     {
+        QTest::addColumn<bool>("keyboard");
+        QTest::newRow("clicks") << false;
+        QTest::newRow("escape") << true;
+    }
+
+    void dismissingErrorKeepsTransferRunning()
+    {
+        QFETCH(bool, keyboard);
         QTemporaryDir home;
         QVERIFY(home.isValid());
         const QString src = home.filePath("src");
@@ -8294,14 +8298,9 @@ private slots:
         QVERIFY(fileOps);
 
         const auto cleanupTransfer = qScopeGuard([&] {
-            if (!fileOps)
-                return;
             fileOps->clearQueue();
             fileOps->cancel();
-            QElapsedTimer elapsed;
-            elapsed.start();
-            while (!fileOps->busy().isEmpty() && elapsed.elapsed() < 3000)
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            (void)QTest::qWaitFor([&] { return fileOps->busy().isEmpty(); }, 3000);
         });
 
         auto findBannerButton = [&](const QString &text) -> QQuickItem * {
@@ -8316,13 +8315,51 @@ private slots:
         auto *slowWork = f.pane->findChild<QObject *>(QStringLiteral("slowWork"));
         QVERIFY(slowWork);
         const auto progressInterval = slowWork->property("interval");
-        QVERIFY(slowWork->setProperty("interval", std::numeric_limits<int>::max()));
+        if (!keyboard)
+            QVERIFY(slowWork->setProperty("interval", std::numeric_limits<int>::max()));
 
         // Start a real copy that copies a.txt and then waits on the FIFO pipe.
         fileOps->copy({src + "/a.txt", src + "/pipe"});
         fileOps->paste(dst);
         QTRY_VERIFY(!fileOps->busy().isEmpty());
         QTRY_VERIFY(QFile::exists(dst + "/a.txt"));
+
+        if (keyboard) {
+            QTRY_VERIFY_WITH_TIMEOUT(findBannerButton(QStringLiteral("Cancel")) != nullptr, 3000);
+
+            fileOps->extract({archive});
+            QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
+            QTRY_VERIFY(findBannerButton(QStringLiteral("Dismiss")) != nullptr);
+            QVERIFY(!findBannerButton(QStringLiteral("Cancel")));
+
+            QTest::keyClick(f.window, Qt::Key_Escape);
+            QTRY_VERIFY(f.backend->message().isEmpty());
+            QTRY_VERIFY(findBannerButton(QStringLiteral("Cancel")) != nullptr);
+            QTest::qWait(250);
+            QVERIFY2(!fileOps->busy().isEmpty(), "Escape cancelled the running transfer instead of dismissing the error");
+            QCOMPARE(noticeSpy.count(), 0);
+
+            fileOps->extract({archive});
+            QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), false);
+            QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), true);
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier, QString(), false);
+            QCoreApplication::sendEvent(f.window, &press);
+            QCoreApplication::sendEvent(f.window, &repeat);
+            QCoreApplication::sendEvent(f.window, &release);
+            QCoreApplication::processEvents();
+            QTRY_VERIFY(f.backend->message().isEmpty());
+            QTest::qWait(250);
+            QVERIFY2(!fileOps->busy().isEmpty(), "Auto-repeated Escape cancelled the running transfer");
+            QCOMPARE(noticeSpy.count(), 0);
+
+            QTRY_VERIFY(findBannerButton(QStringLiteral("Cancel")) != nullptr);
+            QTest::keyClick(f.window, Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(fileOps->busy().isEmpty(), 3000);
+            QCOMPARE(noticeSpy.count(), 1);
+            QCOMPARE(noticeSpy.first().first().toString(), QStringLiteral("Stopped after 1 of 2 items."));
+            return;
+        }
 
         // Before the progress banner appears, a queued row can slide into
         // the space left by the dismissed error.
@@ -8420,92 +8457,6 @@ private slots:
         QVERIFY(cancelBtn->isEnabled());
         const QPoint directCancelPt = buttonCenter(cancelBtn);
         QTest::mouseClick(f.window, Qt::LeftButton, Qt::NoModifier, directCancelPt);
-        QTRY_VERIFY_WITH_TIMEOUT(fileOps->busy().isEmpty(), 3000);
-        QCOMPARE(noticeSpy.count(), 1);
-        QCOMPARE(noticeSpy.first().first().toString(), QStringLiteral("Stopped after 1 of 2 items."));
-    }
-
-    // Pressing Escape while an error banner is shown over an active transfer
-    // must dismiss the error without cancelling the transfer; a subsequent
-    // Escape on the active progress banner explicitly cancels the transfer.
-    void escapeDismissesErrorBannerBeforeCancellingActiveTransfer()
-    {
-        QTemporaryDir home;
-        QVERIFY(home.isValid());
-        const QString src = home.filePath("src");
-        const QString dst = home.filePath("dst");
-        QVERIFY(QDir().mkpath(src));
-        QVERIFY(QDir().mkpath(dst));
-        write(src + "/a.txt", "alpha");
-        const QByteArray pipe = QFile::encodeName(src + "/pipe");
-        QVERIFY(mkfifo(pipe.constData(), 0600) == 0);
-        const QString archive = home.filePath("sample.zip");
-        write(archive, "not-read-while-busy");
-
-        FolioWindowFixture f(home.path(), home.path(), QStringLiteral("list"), QSize(900, 620), 3);
-        QVERIFY(f.ready);
-        auto *fileOps = f.pane->property("paneFileOps").value<FileOps *>();
-        QVERIFY(fileOps);
-
-        const auto cleanupTransfer = qScopeGuard([&] {
-            if (!fileOps)
-                return;
-            fileOps->clearQueue();
-            fileOps->cancel();
-            QElapsedTimer elapsed;
-            elapsed.start();
-            while (!fileOps->busy().isEmpty() && elapsed.elapsed() < 3000)
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        });
-
-        auto findBannerButton = [&](const QString &text) -> QQuickItem * {
-            return findVisibleItem(f.pane, [&](QQuickItem *it) {
-                return it->inherits("QQuickAbstractButton") && it->property("text").toString() == text;
-            });
-        };
-
-        QSignalSpy noticeSpy(fileOps, &FileOps::notice);
-
-        fileOps->copy({src + "/a.txt", src + "/pipe"});
-        fileOps->paste(dst);
-        QTRY_VERIFY(!fileOps->busy().isEmpty());
-        QTRY_VERIFY(QFile::exists(dst + "/a.txt"));
-        QTRY_VERIFY_WITH_TIMEOUT(findBannerButton(QStringLiteral("Cancel")) != nullptr, 3000);
-
-        // Trigger the busy error banner while the copy is running.
-        fileOps->extract({archive});
-        QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
-        QTRY_VERIFY(findBannerButton(QStringLiteral("Dismiss")) != nullptr);
-        QVERIFY(!findBannerButton(QStringLiteral("Cancel")));
-
-        // 1. Escape dismisses the visible error banner and keeps the transfer running.
-        QTest::keyClick(f.window, Qt::Key_Escape);
-        QTRY_VERIFY(f.backend->message().isEmpty());
-        QTRY_VERIFY(findBannerButton(QStringLiteral("Cancel")) != nullptr);
-        QTest::qWait(250);
-        QVERIFY2(!fileOps->busy().isEmpty(), "Escape cancelled the running transfer instead of dismissing the error");
-        QCOMPARE(noticeSpy.count(), 0);
-
-        // 2. Holding Escape (key auto-repeat) after dismissing the error must not
-        //    cascade into cancelling the running transfer.
-        fileOps->extract({archive});
-        QTRY_COMPARE(f.backend->message(), QStringLiteral("Try again once the work under way is done."));
-        QKeyEvent press(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), false);
-        QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), true);
-        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Escape, Qt::NoModifier, QString(), false);
-        QCoreApplication::sendEvent(f.window, &press);
-        QCoreApplication::sendEvent(f.window, &repeat);
-        QCoreApplication::sendEvent(f.window, &release);
-        QCoreApplication::processEvents();
-        QTRY_VERIFY(f.backend->message().isEmpty());
-        QTest::qWait(250);
-        QVERIFY2(!fileOps->busy().isEmpty(), "Auto-repeated Escape cancelled the running transfer");
-        QCOMPARE(noticeSpy.count(), 0);
-
-        // 3. With the error gone and the progress banner active, an explicit
-        //    Escape cancels the running transfer.
-        QTRY_VERIFY(findBannerButton(QStringLiteral("Cancel")) != nullptr);
-        QTest::keyClick(f.window, Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(fileOps->busy().isEmpty(), 3000);
         QCOMPARE(noticeSpy.count(), 1);
         QCOMPARE(noticeSpy.first().first().toString(), QStringLiteral("Stopped after 1 of 2 items."));
