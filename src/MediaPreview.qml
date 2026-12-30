@@ -29,12 +29,10 @@ Item {
     // Qt 6's MediaPlayer.autoPlay only fires for a player's first source, and
     // calling play() on every LoadedMedia would unpause after seeking.
     Timer {
-        id: autoStart
         interval: 0
+        running: player.autoStartPending && player.mediaStatus === MediaPlayer.LoadedMedia
+                 && player.playbackState === MediaPlayer.StoppedState
         onTriggered: {
-            if (!player.autoStartPending || player.mediaStatus !== MediaPlayer.LoadedMedia
-                    || player.playbackState !== MediaPlayer.StoppedState)
-                return
             player.autoStartPending = false
             player.play()
         }
@@ -46,25 +44,14 @@ Item {
         source: previewer.url
         videoOutput: video
         audioOutput: AudioOutput { }
-        onSourceChanged: {
-            autoStart.stop()
-            autoStartPending = source.toString().length > 0
-            if (autoStartPending && mediaStatus === MediaPlayer.LoadedMedia)
-                autoStart.restart()
-        }
+        onSourceChanged: autoStartPending = source.toString().length > 0
         onMediaStatusChanged: {
-            if (autoStartPending && mediaStatus === MediaPlayer.LoadedMedia)
-                autoStart.restart()
-            else if (mediaStatus === MediaPlayer.InvalidMedia || mediaStatus === MediaPlayer.NoMedia) {
+            if (mediaStatus === MediaPlayer.InvalidMedia || mediaStatus === MediaPlayer.NoMedia)
                 autoStartPending = false
-                autoStart.stop()
-            }
         }
         onPlaybackStateChanged: {
-            if (playbackState !== MediaPlayer.StoppedState) {
+            if (playbackState !== MediaPlayer.StoppedState)
                 autoStartPending = false
-                autoStart.stop()
-            }
         }
     }
 
