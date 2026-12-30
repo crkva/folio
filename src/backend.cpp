@@ -383,10 +383,8 @@ bool Backend::go(const QString &path, bool record, Arrival arrival, const QStrin
 }
 
 void Backend::keepWorkingDirectory() {
-    if (!m_choosing) {
-        s_working = this;
-        moveWorkingDirectory();
-    }
+    s_working = this;
+    moveWorkingDirectory();
     // Pick up any foldersFirst change written by another Folio process (e.g. a file chooser).
     syncFoldersFirst(foldersFirstDefault());
 }
@@ -402,8 +400,6 @@ void Backend::releaseWorkingDirectory() {
 }
 
 void Backend::moveWorkingDirectory() {
-    if (m_choosing)
-        return;
     const QString p = path();
     if (!FolderModel::isView(p) && !p.startsWith(gvfsRoot() + "/") && QDir::setCurrent(p))
         s_workingOwner = this;
