@@ -984,6 +984,11 @@ QString FileOps::dropHintFor(DropAction action, const QString &folder) {
 static QStringList hoverSources(const QStringList &paths) {
     if (paths.size() < 2)
         return paths;
+#if !GLIB_CHECK_VERSION(2, 84, 0)
+    constexpr auto g_unix_mount_entries_get = g_unix_mounts_get;
+    constexpr auto g_unix_mount_entry_get_mount_path = g_unix_mount_get_mount_path;
+    constexpr auto g_unix_mount_entry_free = g_unix_mount_free;
+#endif
     GList *entries = g_unix_mount_entries_get(nullptr);
     if (!entries)
         return paths;
