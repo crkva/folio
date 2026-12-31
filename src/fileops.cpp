@@ -37,6 +37,7 @@
 #undef signals
 #include <gio/gdesktopappinfo.h>
 #include <gio/gio.h>
+#include <gio/gunixmounts.h>
 #define signals Q_SIGNALS
 
 // What's been done and undone in this Folio, newest last, shared by every
@@ -752,12 +753,6 @@ static bool clashing(const QString &path, const QString &there) {
     return taken(there) && !sameItem(path, there) && !inside(path, there);
 }
 
-// Whether `path` is already in `folder`, wherever links lead, so a drop
-// into a link to the folder it's in is no move either.
-static bool alreadyIn(const QString &path, const QString &folder) {
-    return QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath() == QFileInfo(folder).canonicalFilePath();
-}
-
 QStringList FileOps::clashes(const QStringList &paths, const QString &folder) {
     QStringList clash;
     const QString target = QDir::cleanPath(folder);
@@ -902,6 +897,14 @@ bool FileOps::sameDrive(const QString &path, const QString &folder) {
     return QStorageInfo(item.isSymLink() ? item.absolutePath() : path).device() == QStorageInfo(folder).device();
 }
 
+static QString canonicalParent(const QFileInfo &item, QHash<QString, QString> &parents) {
+    const QString path = item.absolutePath();
+    auto it = parents.find(path);
+    if (it == parents.end())
+        it = parents.insert(path, QFileInfo(path).canonicalFilePath());
+    return it.value();
+}
+
 bool FileOps::canDrop(const QList<QUrl> &urls, const QString &folder) const {
     const QString target = QDir::cleanPath(folder);
     // A drag starts over its own folder. Reject that no-op without asking a
@@ -912,16 +915,25 @@ bool FileOps::canDrop(const QList<QUrl> &urls, const QString &folder) const {
         return false;
     if (!QFileInfo(folder).isDir() || inTrash(folder))
         return false;
+    const QString destination = QFileInfo(target).canonicalFilePath();
+    QHash<QString, QString> parents;
     bool any = false;
     for (const QUrl &url : urls) {
         if (!url.isLocalFile())
             continue;
         const QString path = QDir::cleanPath(url.toLocalFile());
-        // Not onto itself or inside itself.
-        if (path == target || inside(target, path))
+        if (path == target || path == "/")
             return false;
-        // Already there: nothing would happen.
-        if (!any && !alreadyIn(path, target))
+        const QFileInfo item(path);
+        const QString parent = canonicalParent(item, parents);
+        // Only a real folder above the destination can contain it. A link at
+        // the last component travels as a link, wherever it leads.
+        const QString candidate = QDir(parent).filePath(item.fileName());
+        const bool possible = parent.isEmpty() || destination.isEmpty()
+                              || destination == candidate || destination.startsWith(candidate + '/');
+        if (possible && inside(target, path))
+            return false;
+        if (parent != destination)
             any = true;
     }
     return any;
@@ -950,9 +962,12 @@ FileOps::DropAction FileOps::dropAction(const QStringList &paths, const QString 
     if (mode != Drop)
         return mode == Move ? Moves : Copies;
     bool moves = false, copies = false;
-    for (const QString &path : paths)
+    for (const QString &path : paths) {
         (sameDrive(path, folder) ? moves : copies) = true;
-    return moves && copies ? MovesSomeCopiesOthers : moves ? Moves : Copies;
+        if (moves && copies)
+            return MovesSomeCopiesOthers;
+    }
+    return moves ? Moves : Copies;
 }
 
 QString FileOps::dropHintFor(DropAction action, const QString &folder) {
@@ -964,6 +979,33 @@ QString FileOps::dropHintFor(DropAction action, const QString &folder) {
                               : tr("Move some and copy others to %1").arg(into);
 }
 
+// Siblings share a drive unless a child is itself mounted. Group only
+// for the hover hint: on release the source needs the actual move action.
+static QStringList hoverSources(const QStringList &paths) {
+    if (paths.size() < 2)
+        return paths;
+    GList *entries = g_unix_mount_entries_get(nullptr);
+    if (!entries)
+        return paths;
+    QSet<QString> mounts;
+    for (GList *it = entries; it; it = it->next) {
+        auto *entry = static_cast<GUnixMountEntry *>(it->data);
+        mounts.insert(QFile::decodeName(g_unix_mount_entry_get_mount_path(entry)));
+        g_unix_mount_entry_free(entry);
+    }
+    g_list_free(entries);
+
+    QHash<QString, QString> parents;
+    QSet<QString> sources;
+    for (const QString &path : paths) {
+        const QFileInfo item(path);
+        const QString parent = canonicalParent(item, parents);
+        const bool mounted = mounts.contains(QDir(parent).filePath(item.fileName()));
+        sources.insert(parent.isEmpty() || mounted ? path : parent);
+    }
+    return sources.values();
+}
+
 void FileOps::hoverDrop(const QList<QUrl> &urls, const QString &folder) {
     if (folder.isEmpty()) {
         endHover();
@@ -972,7 +1014,7 @@ void FileOps::hoverDrop(const QList<QUrl> &urls, const QString &folder) {
     if (folder != m_hoverFolder || urls != m_hoverUrls) {
         m_hoverUrls = urls;
         m_hoverFolder = folder;
-        m_hoverUnkeyed = dropAction(localPaths(urls), folder, Drop);
+        m_hoverUnkeyed = dropAction(hoverSources(localPaths(urls)), folder, Drop);
     }
     // The keys are asked about while the drag is held here: nothing says
     // when one goes down mid-drag.
